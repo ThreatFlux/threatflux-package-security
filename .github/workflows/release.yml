@@ -52,7 +52,7 @@ jobs:
           persist-credentials: false
 
       - name: Install Rust
-        run: rustup toolchain install 1.100.0 --profile minimal
+        run: rustup toolchain install 1.100.1 --profile minimal
 
       - name: Verify semantic version
         id: version
@@ -174,7 +174,7 @@ jobs:
           persist-credentials: false
 
       - name: Install Rust
-        run: rustup toolchain install 1.100.0 --profile minimal
+        run: rustup toolchain install 1.100.1 --profile minimal
 
       - name: Test release build
         run: cargo test --release --all-targets --all-features --locked
@@ -202,7 +202,7 @@ jobs:
           persist-credentials: false
 
       - name: Install Rust
-        run: rustup toolchain install 1.100.0 --profile minimal --component clippy --component rustfmt
+        run: rustup toolchain install 1.100.1 --profile minimal --component clippy --component rustfmt
 
       - name: Stage the release version (dry run)
         if: env.DRY_RUN == 'true'

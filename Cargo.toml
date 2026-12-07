@@ -32,16 +32,16 @@ include = [
 ]
 
 [dependencies]
-anyhow = "1.0.104"
+anyhow = "1.0.105"
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+serde_json = "1.0.157"
 tokio = { version = "1.54.1", default-features = false, features = ["fs", "io-util", "rt"] }
 time = { version = "0.3.55", default-features = false, features = ["large-dates"] }
 regex = "1.13.2"
 pep440_rs = { version = "0.7.3", default-features = false }
 strsim = "0.11.1"
 async-trait = "0.1.92"
-zip = { version = "9.8.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 toml = "1.2.2"
 
 [dev-dependencies]
