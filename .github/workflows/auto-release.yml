@@ -117,7 +117,7 @@ jobs:
       actions: write
       contents: write
       pull-requests: write
-    uses: ThreatFlux/github_actions/.github/workflows/reusable-auto-release.yml@4b82a749e7479114c3335dd2806bb24f1b71cfe8  # PR #127, preserves higher open proposals
+    uses: ThreatFlux/github_actions/.github/workflows/reusable-auto-release.yml@1c96491669c39b9c89516edf2102abb6c175b501  # PR #127, preserves higher open proposals
     with:
       bump: ${{ inputs.version_bump || 'auto' }}
       pre-v1-breaking-minor: true
