@@ -54,6 +54,9 @@ jobs:
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
           RELEASE_BRANCH: automation/release
           RELEASE_AUTHOR: ${{ vars.TF_AUTOMATION_APP_ID != '' && 'threatflux-automation[bot]' || 'github-actions[bot]' }}
+          # Maintainers who may open the proposal themselves, for example to finalize
+          # an untagged version. Someone else must approve its exact head commit.
+          REVIEWED_RELEASE_AUTHORS: wroersma
         run: |
           set -euo pipefail
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
@@ -72,19 +75,40 @@ jobs:
               # The reusable workflow can finalize an untagged manifest without
               # proposing another bump. Bind that path to the exact reviewed merge.
               pulls="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/commits/$SOURCE_SHA/pulls")"
-              proposal_head="$(jq -er --arg sha "$SOURCE_SHA" --arg repo "$GITHUB_REPOSITORY" \
-                --arg branch "$RELEASE_BRANCH" --arg author "$RELEASE_AUTHOR" --arg tag "v$version" '
-                  [.[][] | select(.merged_at != null and .merge_commit_sha == $sha
+              proposal="$(jq -ecr --arg sha "$SOURCE_SHA" --arg repo "$GITHUB_REPOSITORY" \
+                --arg branch "$RELEASE_BRANCH" --arg author "$RELEASE_AUTHOR" --arg tag "v$version" \
+                --arg maintainers "$REVIEWED_RELEASE_AUTHORS" '
+                  ($maintainers | split(" ") | map(select(. != ""))) as $listed
+                  | [.[][] | select(.merged_at != null and .merge_commit_sha == $sha
                     and .base.ref == "main" and .base.repo.full_name == $repo
                     and .head.ref == $branch and .head.repo.full_name == $repo
-                    and .user.login == $author
+                    and (.user.login == $author or (.user.login as $login | $listed | index($login)))
                     and .title == ("chore(release): " + $tag))]
-                  | if length == 1 then .[0].head.sha else empty end
+                  | if length == 1 then .[0] | {head: .head.sha, number, author: .user.login} else empty end
                 ' <<< "$pulls")" || {
-                  echo "Refusing to tag v$version: $SOURCE_SHA is not the exact merge of its automation release proposal." >&2
+                  echo "Refusing to tag v$version: $SOURCE_SHA is not the exact merge of its release proposal." >&2
                   exit 1
                 }
+              proposal_head="$(jq -er .head <<< "$proposal")"
+              proposal_author="$(jq -er .author <<< "$proposal")"
               [[ "$proposal_head" =~ ^[0-9a-f]{40}$ ]]
+              if [[ "$proposal_author" != "$RELEASE_AUTHOR" ]]; then
+                # scripts/release_approval.py requires the latest non-comment review
+                # of someone other than the author to approve this exact head, from a
+                # reviewer with write access to this repository now.
+                # Read the check from main as it stood before this merge, so a
+                # proposal cannot change the rule that approves it.
+                policy_ref="$(gh api "repos/$GITHUB_REPOSITORY/commits/$SOURCE_SHA" --jq '.parents[0].sha')"
+                [[ "$policy_ref" =~ ^[0-9a-f]{40}$ ]]
+                gh api -H 'Accept: application/vnd.github.raw+json' \
+                  "repos/$GITHUB_REPOSITORY/contents/scripts/release_approval.py?ref=$policy_ref" \
+                  > "$RUNNER_TEMP/release_approval.py"
+                python3 -I "$RUNNER_TEMP/release_approval.py" \
+                  "$(jq -er .number <<< "$proposal")" "$proposal_head" "$proposal_author" || {
+                  echo "Refusing to tag v$version: the release proposal by $proposal_author lacks an independent writer's approval of its head." >&2
+                  exit 1
+                }
+              fi
               proposal_commit="$(gh api "repos/$GITHUB_REPOSITORY/commits/$proposal_head")"
               merge_commit="$(gh api "repos/$GITHUB_REPOSITORY/commits/$SOURCE_SHA")"
               jq -e '.commit.verification.verified == true' <<< "$proposal_commit" >/dev/null

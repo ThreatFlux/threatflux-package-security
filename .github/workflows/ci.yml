@@ -77,6 +77,9 @@ jobs:
       - name: Compile Markdown examples
         run: make markdown
 
+      - name: Test release approval check
+        run: python3 -I -m unittest discover -s scripts -p 'test_release_approval.py'
+
       - name: Verify crate package
         run: cargo package --locked
 

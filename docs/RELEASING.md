@@ -57,6 +57,23 @@ merges, wait for automation to update the proposal against the new head and
 review the updated version. If the version has already merged but remains
 untagged, restore the last tagged manifest and lockfile version through a
 reviewed PR so automation can propose the release again.
+A maintainer listed in `REVIEWED_RELEASE_AUTHORS` in `auto-release.yml` may
+instead open the proposal from `automation/release` themselves, with the same
+title and signed commits. Automation tags its merge only when someone other
+than its author who has write access to the repository approved the exact
+proposal head, and the same signature, base and tree checks pass. Auto
+Release runs `scripts/release_approval.py` from `main` as it stood before the
+merge, so a proposal cannot change the rule that approves it.
+
+This change to the workflow does not tag a version that already merged
+untagged. To recover one, either restore the last tagged version as described
+above, or have a listed maintainer open a proposal from the current `main` that
+bumps the manifest and lockfile to the next version, titled
+`chore(release): vX.Y.Z`. Every check requires the merge itself to introduce
+the version, so the untagged version cannot be proposed again; it is skipped
+and its changes ship in the next version. Merge the proposal against the same
+`main` commit, and let CI and Security finish on that merge before merging
+anything else.
 
 The workflow uses an installation token from the ThreatFlux automation
 GitHub App (organization variable `TF_AUTOMATION_APP_ID` and secret
