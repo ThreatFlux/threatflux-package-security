@@ -94,11 +94,13 @@ jobs:
               [[ "$proposal_head" =~ ^[0-9a-f]{40}$ ]]
               if [[ "$proposal_author" != "$RELEASE_AUTHOR" ]]; then
                 # The latest non-comment review from someone other than the author
-                # must approve this exact head.
+                # must approve this exact head, and only reviewers with write access
+                # to the organization or repository count.
                 reviews="$(gh api --paginate --slurp \
                   "repos/$GITHUB_REPOSITORY/pulls/$(jq -er .number <<< "$proposal")/reviews?per_page=100")"
                 jq -e --arg author "$proposal_author" --arg head "$proposal_head" '
-                  [.[][] | select(.user.login != null and .user.login != $author and .state != "COMMENTED")]
+                  [.[][] | select(.user.login != null and .user.login != $author and .state != "COMMENTED")
+                    | select(.author_association as $role | ["OWNER", "MEMBER", "COLLABORATOR"] | index($role))]
                   | group_by(.user.login) | map(last)
                   | any(.[]; .state == "APPROVED" and .commit_id == $head)
                 ' <<< "$reviews" >/dev/null || {
