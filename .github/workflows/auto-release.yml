@@ -94,19 +94,28 @@ jobs:
               [[ "$proposal_head" =~ ^[0-9a-f]{40}$ ]]
               if [[ "$proposal_author" != "$RELEASE_AUTHOR" ]]; then
                 # The latest non-comment review from someone other than the author
-                # must approve this exact head, and only reviewers with write access
-                # to the organization or repository count.
+                # must approve this exact head, and the approver must have write
+                # access to this repository now.
                 reviews="$(gh api --paginate --slurp \
                   "repos/$GITHUB_REPOSITORY/pulls/$(jq -er .number <<< "$proposal")/reviews?per_page=100")"
-                jq -e --arg author "$proposal_author" --arg head "$proposal_head" '
-                  [.[][] | select(.user.login != null and .user.login != $author and .state != "COMMENTED")
-                    | select(.author_association as $role | ["OWNER", "MEMBER", "COLLABORATOR"] | index($role))]
+                approvers="$(jq -r --arg author "$proposal_author" --arg head "$proposal_head" '
+                  [.[][] | select(.user.login != null and .user.login != $author and .state != "COMMENTED")]
                   | group_by(.user.login) | map(last)
-                  | any(.[]; .state == "APPROVED" and .commit_id == $head)
-                ' <<< "$reviews" >/dev/null || {
-                  echo "Refusing to tag v$version: the release proposal by $proposal_author has no approval of its head from another reviewer." >&2
+                  | .[] | select(.state == "APPROVED" and .commit_id == $head) | .user.login
+                ' <<< "$reviews")"
+                approved=false
+                while IFS= read -r approver; do
+                  [[ "$approver" =~ ^[A-Za-z0-9-]+(\[bot\])?$ ]] || continue
+                  permission="$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$approver/permission" --jq .permission)" || continue
+                  if [[ "$permission" == admin || "$permission" == write ]]; then
+                    approved=true
+                    break
+                  fi
+                done <<< "$approvers"
+                if [[ "$approved" != true ]]; then
+                  echo "Refusing to tag v$version: the release proposal by $proposal_author has no approval of its head from another reviewer with write access." >&2
                   exit 1
-                }
+                fi
               fi
               proposal_commit="$(gh api "repos/$GITHUB_REPOSITORY/commits/$proposal_head")"
               merge_commit="$(gh api "repos/$GITHUB_REPOSITORY/commits/$SOURCE_SHA")"

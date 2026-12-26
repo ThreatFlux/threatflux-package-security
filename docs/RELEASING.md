@@ -60,8 +60,8 @@ reviewed PR so automation can propose the release again.
 A maintainer listed in `REVIEWED_RELEASE_AUTHORS` in `auto-release.yml` may
 instead open the proposal from `automation/release` themselves, with the same
 title and signed commits. Automation tags its merge only when someone other
-than its author, with write access as an owner, member or collaborator,
-approved the exact proposal head, and the same signature,
+than its author who has write access to the repository approved the exact
+proposal head, and the same signature,
 base and tree checks pass.
 
 The workflow uses an installation token from the ThreatFlux automation
