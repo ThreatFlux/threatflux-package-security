@@ -96,9 +96,12 @@ jobs:
                 # scripts/release_approval.py requires the latest non-comment review
                 # of someone other than the author to approve this exact head, from a
                 # reviewer with write access to this repository now.
-                # Read the check from the same pushed main commit as the manifest.
+                # Read the check from main as it stood before this merge, so a
+                # proposal cannot change the rule that approves it.
+                policy_ref="$(gh api "repos/$GITHUB_REPOSITORY/commits/$SOURCE_SHA" --jq '.parents[0].sha')"
+                [[ "$policy_ref" =~ ^[0-9a-f]{40}$ ]]
                 gh api -H 'Accept: application/vnd.github.raw+json' \
-                  "repos/$GITHUB_REPOSITORY/contents/scripts/release_approval.py?ref=$SOURCE_SHA" \
+                  "repos/$GITHUB_REPOSITORY/contents/scripts/release_approval.py?ref=$policy_ref" \
                   > "$RUNNER_TEMP/release_approval.py"
                 python3 -I "$RUNNER_TEMP/release_approval.py" \
                   "$(jq -er .number <<< "$proposal")" "$proposal_head" "$proposal_author" || {

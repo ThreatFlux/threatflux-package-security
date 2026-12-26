@@ -61,8 +61,9 @@ A maintainer listed in `REVIEWED_RELEASE_AUTHORS` in `auto-release.yml` may
 instead open the proposal from `automation/release` themselves, with the same
 title and signed commits. Automation tags its merge only when someone other
 than its author who has write access to the repository approved the exact
-proposal head (`scripts/release_approval.py`), and the same signature, base
-and tree checks pass.
+proposal head, and the same signature, base and tree checks pass. Auto
+Release runs `scripts/release_approval.py` from `main` as it stood before the
+merge, so a proposal cannot change the rule that approves it.
 
 This change to the workflow does not tag a version that already merged
 untagged. To recover one, either restore the last tagged version as described
