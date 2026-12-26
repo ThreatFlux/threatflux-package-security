@@ -78,3 +78,7 @@ security-scan.json
 
 # Local development
 .cargo/config.toml.local
+
+# Python bytecode
+__pycache__/
+*.pyc
