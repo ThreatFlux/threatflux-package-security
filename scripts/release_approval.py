@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import os
 import re
-import subprocess
+import subprocess  # nosec B404 - runs only the fixed `gh api` command
 import sys
 from collections.abc import Callable, Iterable
 
@@ -61,7 +61,9 @@ def approved_by_writer(
 
 
 def gh_json(path: str) -> object:
-    result = subprocess.run(
+    # The argument list is fixed apart from an API path built from validated
+    # values, and no shell is involved.
+    result = subprocess.run(  # nosec B603 B607
         ["gh", "api", "--paginate", "--slurp", path],
         check=True,
         capture_output=True,

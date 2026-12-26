@@ -1,6 +1,5 @@
 """Exercise the maintainer release approval check without GitHub credentials."""
 
-import subprocess
 import unittest
 from unittest.mock import patch
 
@@ -57,16 +56,16 @@ class ReleaseApprovalTests(unittest.TestCase):
                 self.assertFalse(self.check([review()], vtriple=level))
 
     def test_an_unavailable_permission_lookup_does_not_count(self):
-        failure = subprocess.CalledProcessError(1, ["gh"])
+        failure = policy.subprocess.CalledProcessError(1, ["gh"])
         self.assertFalse(self.check([review()], vtriple=failure))
 
     def test_a_failed_lookup_does_not_hide_a_later_writer(self):
         reviews = [review(login="first"), review()]
-        failure = subprocess.CalledProcessError(1, ["gh"])
+        failure = policy.subprocess.CalledProcessError(1, ["gh"])
         self.assertTrue(self.check(reviews, first=failure, vtriple="write"))
 
     def test_main_refuses_when_reviews_cannot_be_read(self):
-        failure = subprocess.CalledProcessError(1, ["gh"])
+        failure = policy.subprocess.CalledProcessError(1, ["gh"])
         with (
             patch.dict(policy.os.environ, {"GITHUB_REPOSITORY": "acme/demo"}),
             patch.object(policy, "gh_json", side_effect=failure),

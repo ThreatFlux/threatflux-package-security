@@ -47,11 +47,6 @@ jobs:
       contents: read
       pull-requests: read
     steps:
-      - name: Checkout the release source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
-          persist-credentials: false
       - name: Verify version and reviewed release proposal
         env:
           GH_TOKEN: ${{ github.token }}
@@ -101,7 +96,11 @@ jobs:
                 # scripts/release_approval.py requires the latest non-comment review
                 # of someone other than the author to approve this exact head, from a
                 # reviewer with write access to this repository now.
-                python3 -I scripts/release_approval.py \
+                # Read the check from the same pushed main commit as the manifest.
+                gh api -H 'Accept: application/vnd.github.raw+json' \
+                  "repos/$GITHUB_REPOSITORY/contents/scripts/release_approval.py?ref=$SOURCE_SHA" \
+                  > "$RUNNER_TEMP/release_approval.py"
+                python3 -I "$RUNNER_TEMP/release_approval.py" \
                   "$(jq -er .number <<< "$proposal")" "$proposal_head" "$proposal_author" || {
                   echo "Refusing to tag v$version: the release proposal by $proposal_author lacks an independent writer's approval of its head." >&2
                   exit 1
