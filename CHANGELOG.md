@@ -4,6 +4,23 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-26
+
+0.3.1 reached `main` but was never tagged or published. Its changes ship in
+this release.
+
+### Changed
+
+- Auto Release also accepts a release proposal from a listed maintainer when
+  another repository writer approves its exact head. `docs/RELEASING.md`
+  describes this path and how to recover a version that was never tagged.
+- Updated dependencies to current stable versions, including `toml` 1.2.3,
+  `zip` 9.10.1, `tokio` 1.55.0 and Serde 1.0.230.
+- The pinned development and CI toolchain is Rust 1.100.1. The minimum
+  supported Rust version stays 1.95.0.
+
+## [0.3.0] - 2026-11-22
+
 ### Changed
 
 - The optional `Vulnerability::published_date`, `Vulnerability::updated_date`,
@@ -19,6 +36,31 @@ All notable changes to this project are documented in this file. The format foll
 
 - Replaced the unmaintained `chrono` dependency with `time` calendar support to clear
   RUSTSEC-2026-0543.
+
+## [0.2.6] - 2026-11-13
+
+### Changed
+
+- Releases use the verified release publisher, and release previews run with
+  read-only access.
+
+## [0.2.5] - 2026-11-13
+
+### Changed
+
+- Updated stable tooling. Releases publish one at a time.
+
+## [0.2.4] - 2026-11-12
+
+### Changed
+
+- Refreshed dependencies to current stable versions.
+
+## [0.2.3] - 2026-10-31
+
+### Changed
+
+- Upgraded Tokio to 1.54.1.
 
 ### Fixed
 
@@ -124,7 +166,13 @@ All notable changes to this project are documented in this file. The format foll
 - Initial npm, Python, and Java analysis APIs.
 - Bundled vulnerability records, pattern matching, risk scoring, and typosquatting heuristics.
 
-[Unreleased]: https://github.com/ThreatFlux/threatflux-package-security/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/ThreatFlux/threatflux-package-security/compare/v0.3.2...HEAD
+[0.3.2]: https://github.com/ThreatFlux/threatflux-package-security/releases/tag/v0.3.2
+[0.3.0]: https://github.com/ThreatFlux/threatflux-package-security/releases/tag/v0.3.0
+[0.2.6]: https://github.com/ThreatFlux/threatflux-package-security/releases/tag/v0.2.6
+[0.2.5]: https://github.com/ThreatFlux/threatflux-package-security/releases/tag/v0.2.5
+[0.2.4]: https://github.com/ThreatFlux/threatflux-package-security/releases/tag/v0.2.4
+[0.2.3]: https://github.com/ThreatFlux/threatflux-package-security/releases/tag/v0.2.3
 [0.2.2]: https://github.com/ThreatFlux/threatflux-package-security/releases/tag/v0.2.2
 [0.2.1]: https://github.com/ThreatFlux/threatflux-package-security/releases/tag/v0.2.1
 [0.2.0]: https://github.com/ThreatFlux/threatflux-package-security/releases/tag/v0.2.0
