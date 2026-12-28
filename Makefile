@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := help
 
 MSRV := 1.95.0
-STABLE := 1.100.1
+STABLE := 1.101.0
 MARKDOWN_TARGET_DIR := target/markdown-doctests
 
 .PHONY: help fmt fmt-check check lint test test-doc markdown msrv-check docs examples
