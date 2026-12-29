@@ -635,7 +635,7 @@ fn analysis_without_tokio_returns_an_error_instead_of_panicking() {
         r#"{"name":"runtime-test","version":"1.0.0"}"#,
     );
     let analyzer = PackageSecurityAnalyzer::new().expect("construct analyzer");
-    let mut future = Box::pin(analyzer.analyze(directory.path()));
+    let mut future = std::pin::pin!(analyzer.analyze(directory.path()));
     let waker = Waker::noop();
     let mut context = Context::from_waker(waker);
     match Future::poll(future.as_mut(), &mut context) {
