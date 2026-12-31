@@ -52,18 +52,24 @@ cargo publish --dry-run --locked
 If the proposal head changes, for example because automation updated it after
 `main` advanced, repeat these checks on the new head.
 
-The `.crate` built here is a preview. Cargo records the commit it was packaged
-from in `.cargo_vcs_info.json`, and the release workflow packages the commit
-that lands on `main`, which has a different ID whether the proposal is merged or
-squashed. The file list and sources match when the trees match, but the archive
-bytes do not. If you need to review the exact archive that will be published,
-repeat the package inspection on that commit after the merge and before the
-release job publishes it. Automation tags the merge and starts the publish job
-without waiting, and the tag limit on the `crates-io` environment is not an
-approval step. Before you merge, add a required reviewer to the `crates-io`
-environment (repository Settings, Environments); the publish job then waits for
-that approval, which you give only after the inspection passes. Remove the
-reviewer afterwards if routine releases should not wait.
+The `.crate` built here is a preview of the contents, not of the published
+bytes. Cargo records the commit it was packaged from in `.cargo_vcs_info.json`,
+and the release workflow packages the commit that lands on `main`, which has a
+different ID whether the proposal is merged or squashed. Rebuilding the package
+locally from that merge commit inspects the merged source and the expected
+package contents (the file list and the sources); it does not prove which bytes
+will be uploaded. The release job verifies byte identity only after it
+publishes: it downloads the crate from crates.io and compares its checksum with
+the archive that job built and uploaded. Automation tags the merge and starts
+the publish job without waiting, and the tag limit on the `crates-io`
+environment is not an approval step. To finish the content inspection first, add
+a required reviewer to the `crates-io` environment (repository Settings,
+Environments) before you merge, and approve the job only after the inspection
+passes. The approval comes before the job builds its package, so no CI archive
+or checksum exists to compare at that point. Checking bytes before publication
+would need the workflow to make the package or its digest available before
+approval, which it does not do today. Remove the reviewer afterwards if routine
+releases should not wait.
 
 The version must not already exist on crates.io when a routine release begins. The tagged workflow may observe an existing version when a prior run published successfully but failed later. It must then verify the locally rebuilt package against the canonical crates.io checksum before continuing.
 
