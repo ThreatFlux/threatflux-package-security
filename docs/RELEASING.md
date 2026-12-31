@@ -20,15 +20,27 @@ add a crates.io API token as a repository, environment, or organization secret f
 
 ## Prepare the release
 
-1. Start from an up-to-date `main` with a clean worktree.
-2. Check that the version automation will propose fits SemVer and the crate’s pre-1.0 compatibility policy. Do not bump `Cargo.toml` or `Cargo.lock` by hand outside a release proposal.
-3. Add the release’s section to `CHANGELOG.md`; automation does not edit that file.
-4. Ensure every changelog link targets an existing tag or release.
-5. Update migration and behavior documentation for compatibility or semantic changes.
-6. Run the full matrix in [TESTING.md](../TESTING.md).
-7. Inspect the exact package contents and generated `.crate` archive.
+These changes land on `main` through ordinary reviewed pull requests, before
+automation opens the release proposal.
 
-Useful checks include:
+1. Check that the version automation will propose fits SemVer and the crate’s pre-1.0 compatibility policy. Do not bump `Cargo.toml` or `Cargo.lock` by hand outside a release proposal.
+2. Add the release’s section to `CHANGELOG.md`; automation does not edit that file.
+3. Ensure every changelog link targets an existing tag or release.
+4. Update migration and behavior documentation for compatibility or semantic changes.
+
+## Validate the release proposal
+
+The version bump exists only on the release proposal (see
+[Automated releases](#automated-releases)), so run these checks on the exact
+proposal commit under review, not on `main`. Otherwise the package listing,
+archive and dry run check the previous version.
+
+1. Note the head commit of the release proposal pull request that is under review.
+2. In a clean worktree, fetch it and check it out detached, for example
+   `git fetch origin automation/release` and then `git switch --detach <commit>`.
+   Confirm that `git status --short` prints nothing and that `Cargo.toml` shows the proposed version.
+3. Run the full matrix in [TESTING.md](../TESTING.md).
+4. Inspect the exact package contents and generated `.crate` archive:
 
 ```bash
 cargo metadata --locked --no-deps --format-version 1
@@ -36,6 +48,9 @@ cargo package --list --locked
 cargo package --locked
 cargo publish --dry-run --locked
 ```
+
+If the proposal head changes, for example because automation updated it after
+`main` advanced, repeat these checks on the new head.
 
 The version must not already exist on crates.io when a routine release begins. The tagged workflow may observe an existing version when a prior run published successfully but failed later. It must then verify the locally rebuilt package against the canonical crates.io checksum before continuing.
 
