@@ -58,7 +58,12 @@ that lands on `main`, which has a different ID whether the proposal is merged or
 squashed. The file list and sources match when the trees match, but the archive
 bytes do not. If you need to review the exact archive that will be published,
 repeat the package inspection on that commit after the merge and before the
-release job publishes it.
+release job publishes it. Automation tags the merge and starts the publish job
+without waiting, and the tag limit on the `crates-io` environment is not an
+approval step. Before you merge, add a required reviewer to the `crates-io`
+environment (repository Settings, Environments); the publish job then waits for
+that approval, which you give only after the inspection passes. Remove the
+reviewer afterwards if routine releases should not wait.
 
 The version must not already exist on crates.io when a routine release begins. The tagged workflow may observe an existing version when a prior run published successfully but failed later. It must then verify the locally rebuilt package against the canonical crates.io checksum before continuing.
 
