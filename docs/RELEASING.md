@@ -1,6 +1,6 @@
 # Release Process
 
-Releases are produced by GitHub Actions from an immutable version tag and published to crates.io with trusted publishing. No long-lived registry token is involved.
+Releases are produced by GitHub Actions from an immutable version tag and published to crates.io with trusted publishing. No long-lived registry token is involved. Automation normally proposes the version, tags the merge, and starts publication; see [Automated releases](#automated-releases).
 
 ## One-time repository setup
 
@@ -21,9 +21,9 @@ add a crates.io API token as a repository, environment, or organization secret f
 ## Prepare the release
 
 1. Start from an up-to-date `main` with a clean worktree.
-2. Choose the version using SemVer and the crate’s pre-1.0 compatibility policy.
-3. Update `Cargo.toml`, `Cargo.lock`, and `CHANGELOG.md` together.
-4. Replace the release’s `Unreleased` date and ensure every changelog link targets an existing tag or release.
+2. Check that the version automation will propose fits SemVer and the crate’s pre-1.0 compatibility policy. Do not bump `Cargo.toml` or `Cargo.lock` by hand outside a release proposal.
+3. Add the release’s section to `CHANGELOG.md`; automation does not edit that file.
+4. Ensure every changelog link targets an existing tag or release.
 5. Update migration and behavior documentation for compatibility or semantic changes.
 6. Run the full matrix in [TESTING.md](../TESTING.md).
 7. Inspect the exact package contents and generated `.crate` archive.
@@ -41,7 +41,7 @@ The version must not already exist on crates.io when a routine release begins. T
 
 ## Publishing credentials
 
-Versions 0.2.0 and 0.2.1 were published with a registry token. That fallback has been removed now that the crate exists on crates.io and its trusted publisher is configured. Never pass a crates.io token on a command line, store it in shell history, commit it, or add it as a long-lived secret. If the local rebuild does not match the canonical crates.io archive, stop and investigate; do not attach a different artifact under the same version.
+Never pass a crates.io token on a command line, store it in shell history, commit it, or add it as a long-lived secret. If the local rebuild does not match the canonical crates.io archive, stop and investigate; do not attach a different artifact under the same version.
 
 ## Automated releases
 
@@ -65,8 +65,8 @@ proposal head, and the same signature, base and tree checks pass. Auto
 Release runs `scripts/release_approval.py` from `main` as it stood before the
 merge, so a proposal cannot change the rule that approves it.
 
-This change to the workflow does not tag a version that already merged
-untagged. To recover one, either restore the last tagged version as described
+Automation does not tag a version that already merged untagged. To recover
+one, either restore the last tagged version as described
 above, or have a listed maintainer open a proposal from the current `main` that
 bumps the manifest and lockfile to the next version, titled
 `chore(release): vX.Y.Z`. Every check requires the merge itself to introduce
@@ -84,7 +84,6 @@ through its tag trigger. The reusable workflow explicitly dispatches
 cannot start another workflow.
 
 The shared workflow infers a minor bump for breaking changes before 1.0.
-For the advisory timestamp migration, this proposes 0.3.0 from 0.2.6.
 Explicit manual bump inputs still apply. Automatic refresh retains a higher
 version in an open release proposal and updates the proposal branch
 without force-pushing.
@@ -101,7 +100,7 @@ uploads anything:
 
 ```bash
 gh workflow run auto-release.yml -f dry_run=true
-gh workflow run release.yml -f dry_run=true -f version=0.2.2
+gh workflow run release.yml -f dry_run=true -f version=X.Y.Z
 ```
 
 The auto-release dry run logs the version and tag the next release would take and the files its
@@ -116,18 +115,18 @@ exists, through `cargo package` and `cargo publish --dry-run --locked`. It skips
 environment, crates.io authentication and upload, the artifact upload, and the GitHub release. It
 fails if the version is already on crates.io. A dispatch without `dry_run` rejects `version`.
 
-## Tag and publish subsequent releases
+## Tag by hand
 
-Create an annotated tag whose name exactly matches the package version:
+Automation creates the tag. Tag by hand only when it cannot, on a reviewed commit on `main` that already carries the version. The tag must be annotated and its name must exactly match the package version:
 
 ```bash
-git tag -s v0.2.0 -m "threatflux-package-security 0.2.0"
-git push origin v0.2.0
+git tag -s vX.Y.Z -m "threatflux-package-security X.Y.Z"
+git push origin vX.Y.Z
 ```
 
 If signed tags are not available under the project’s key policy, use an annotated tag and preserve the GitHub audit trail. Never reuse or move a published release tag.
 
-The release workflow must independently verify:
+For every tag, the release workflow verifies:
 
 - the tag is a valid `vMAJOR.MINOR.PATCH` release tag;
 - the tagged commit is on `main`;
@@ -144,7 +143,7 @@ After the workflow succeeds:
 
 ```bash
 cargo search threatflux-package-security --limit 1
-cargo info threatflux-package-security@0.2.0
+cargo info threatflux-package-security@X.Y.Z
 ```
 
 Also verify:

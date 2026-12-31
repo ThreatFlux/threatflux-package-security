@@ -2,12 +2,13 @@
 
 ## Supported versions
 
-Security fixes are currently applied to `main`. Version 0.2 has not yet been published to crates.io, so there is no supported published release line.
+Security fixes are applied to `main` and released in the latest published minor release.
 
-| Version                      | Supported |
-| ---------------------------- | --------- |
-| `main` (0.2 pre-release)     | Yes       |
-| Existing 0.1 repository tags | No        |
+| Version                | Supported |
+| ---------------------- | --------- |
+| `main`                 | Yes       |
+| `0.3.x` (latest minor) | Yes       |
+| `0.2.x` and earlier    | No        |
 
 Because the crate is pre-1.0, a security fix may include compatibility changes when preserving the old behavior would be unsafe.
 

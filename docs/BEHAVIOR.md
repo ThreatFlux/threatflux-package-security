@@ -1,6 +1,6 @@
 # Behavior and Guarantees
 
-This document defines the intended 0.2 analysis contract. When it differs from an example or marketing description, this document is authoritative for behavior; Rust API signatures and configured limits remain authoritative for exact types and values.
+This document defines the analysis contract for the current release. When it differs from an example or marketing description, this document is authoritative for behavior; Rust API signatures and configured limits remain authoritative for exact types and values.
 
 ## Analysis lifecycle
 
@@ -22,7 +22,7 @@ The unified analyzer rejects a directory that advertises more than one supported
 
 ### npm
 
-The input must be a directory whose direct `package.json` child is a regular file. The subject name must use the supported lowercase npm package-name grammar and its version must be an exact SemVer version. Analysis covers package metadata; declared runtime, development, peer, and optional dependencies; lifecycle-script text; subject and dependency advisory matches; and package-name similarity. Pattern matching receives the concatenated script names and bodies, not the complete manifest. A same-name `optionalDependencies` declaration overrides `dependencies`, following npm semantics; development and peer roles remain distinct declarations.
+The input must be a directory whose direct `package.json` child is a regular file. The subject name must use the supported lowercase npm package-name grammar and its version must be an exact SemVer version. Analysis covers package metadata; declared runtime, development, peer, and optional dependencies; lifecycle-script text; subject and dependency advisory matches; and package-name similarity. Pattern matching receives the concatenated names and bodies of every `scripts` entry, not the complete manifest. A same-name `optionalDependencies` declaration overrides `dependencies`, following npm semantics; development and peer roles remain distinct declarations.
 
 The analyzer does not install dependencies, execute scripts, consult a registry, expand npm tarballs, or resolve a lockfile/transitive graph.
 
@@ -30,7 +30,7 @@ The analyzer does not install dependencies, execute scripts, consult a registry,
 
 The input must be a directory with a supported direct metadata file: `pyproject.toml`, `setup.cfg`, or `setup.py`. Metadata selection is deterministic. A valid `pyproject.toml` containing `[project]` wins. A valid build-only `pyproject.toml` without `[project]` falls through to `setup.cfg`, then `setup.py`; malformed TOML is an error rather than a reason to fall back. Subject names must use the supported PEP 503 distribution-name grammar and versions must be exact PEP 440 versions.
 
-Dependencies come from `[project].dependencies` whenever that key is present, including when it is an empty array. Otherwise, `requirements.txt` is the fallback. Dependencies declared only in `setup.cfg` or `setup.py` are not resolved in 0.2. PEP 621 entries are known direct runtime declarations (`is_direct: Some(true)`, `is_dev: Some(false)`). A standalone requirements file does not establish role or directness, so those entries use `DependencyType::Unknown` and `None` for both flags.
+Dependencies come from `[project].dependencies` whenever that key is present, including when it is an empty array. Otherwise, `requirements.txt` is the fallback. Dependencies declared only in `setup.cfg` or `setup.py` are not resolved. PEP 621 entries are known direct runtime declarations (`is_direct: Some(true)`, `is_dev: Some(false)`). A standalone requirements file does not establish role or directness, so those entries use `DependencyType::Unknown` and `None` for both flags.
 
 When `setup.py` is present, its bounded text is inspected for setup-operation and pattern signals even if another file supplied package metadata. It is never imported or executed. If it supplies subject metadata, exactly one unambiguous `setup()` call with simple static string `name` and `version` values is required; dynamic expressions fail closed. The lexical scan masks comments and ordinary string contents while retaining executable f-string replacement expressions. This is deliberately a bounded heuristic, not a Python AST or execution model.
 
@@ -46,7 +46,7 @@ It does not decompile bytecode, verify JAR/APK signatures or certificate chains,
 
 Java results contain empty dependency, vulnerability, and malicious-pattern lists, and `vulnerability_database_metadata()` returns `None`. There is no Java database-injection constructor because archive filenames and manifest attributes do not establish authoritative Maven coordinates.
 
-Java archives are rejected when public built-in limits are exceeded, when member paths are unsafe, when an entry is encrypted, or when the container is malformed. Limits cover the archive file, encoded central directory, entry count, entry-name length, individual advertised uncompressed size, aggregate advertised uncompressed size, and manifest bytes retained. The per-entry and aggregate expansion checks rely on sizes advertised by the ZIP container; the selected manifest read is independently bounded by bytes actually read. Other entries are not generally decompressed.
+Java archives are rejected when public built-in limits are exceeded, when member paths are unsafe, when an entry is encrypted or a symbolic link, when there is more than one `META-INF/MANIFEST.MF`, when the manifest is malformed, or when the container is malformed. ZIP64 and multi-disk archives are also rejected. Limits cover the archive file, encoded central directory, entry count, entry-name length, individual advertised uncompressed size, aggregate advertised uncompressed size, and manifest bytes retained. The per-entry and aggregate expansion checks rely on sizes advertised by the ZIP container; the selected manifest read is independently bounded by bytes actually read. Other entries are not generally decompressed.
 
 ## Filesystem semantics
 
@@ -79,9 +79,9 @@ Confirm material findings against the authoritative advisory and the actual reso
 
 ## Pattern matching
 
-Built-in patterns inspect npm lifecycle scripts and `setup.py` text. Java manifest values are not scanned. Matches carry an identifier, category, severity, and bounded evidence. Severity describes the rule’s triage priority, not proof of intent or exploitability.
+Built-in patterns inspect npm `scripts` entries and `setup.py` text. Java manifest values are not scanned. Matches carry an identifier, category, severity, and bounded evidence. Severity describes the rule’s triage priority, not proof of intent or exploitability.
 
-`PatternMatcher::with_patterns` replaces the built-in set with caller-provided patterns. Indicators are non-empty, case-sensitive literal matches; regular expressions and file patterns have their documented semantics. Empty matchers and definition-time `evidence` are rejected because empty values match everything and evidence is populated only from a scan. Invalid or over-limit definitions fail matcher construction. `scan` returns `Result<Vec<_>>` and fails for over-limit input, path text, or detected-pattern count.
+`PatternMatcher::with_patterns` replaces the built-in set with caller-provided patterns. Indicators are non-empty, case-sensitive literal matches; regular expressions use the `regex` crate's syntax, and file patterns are case-sensitive substrings of the path passed to `scan`. Empty matchers and definition-time `evidence` are rejected because empty values match everything and evidence is populated only from a scan. Invalid or over-limit definitions fail matcher construction. `scan` returns `Result<Vec<_>>` and fails for over-limit input, path text, or detected-pattern count.
 
 `PatternDatabase::new`, `add_pattern`, and `import_json` are fallible. Add/import validates the complete merged database before replacement, so a failed validation leaves the existing database unchanged. Custom patterns run in process and are trusted configuration; the caller owns their quality, runtime characteristics, and data-handling effects.
 
@@ -125,7 +125,7 @@ Library limits are independent ceilings, not a global heap-byte budget. Several 
 
 The constants are public in `threatflux_package_security::limits`:
 
-| Boundary                                       |          0.2 limit |
+| Boundary                                       |              Limit |
 | ---------------------------------------------- | -----------------: |
 | One npm/Python project metadata file           |              4 MiB |
 | Java archive file                              | 256 MiB compressed |
