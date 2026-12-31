@@ -132,10 +132,11 @@ fails if the version is already on crates.io. A dispatch without `dry_run` rejec
 
 ## Tag by hand
 
-Automation creates the tag. Tag by hand only when it cannot, on a reviewed commit on `main` that already carries the version. The tag must be annotated and its name must exactly match the package version:
+Automation creates the tag. Tag by hand only when it cannot, on a reviewed commit on `main` that already carries the version. The tag must be annotated and its name must exactly match the package version. Name the merge commit explicitly, because a worktree left on the release proposal commit from the validation steps would otherwise tag that commit, which the release workflow rejects when it is not on `main`:
 
 ```bash
-git tag -s vX.Y.Z -m "threatflux-package-security X.Y.Z"
+git fetch origin main
+git tag -s vX.Y.Z <merge-commit-on-main> -m "threatflux-package-security X.Y.Z"
 git push origin vX.Y.Z
 ```
 
