@@ -52,6 +52,14 @@ cargo publish --dry-run --locked
 If the proposal head changes, for example because automation updated it after
 `main` advanced, repeat these checks on the new head.
 
+The `.crate` built here is a preview. Cargo records the commit it was packaged
+from in `.cargo_vcs_info.json`, and the release workflow packages the commit
+that lands on `main`, which has a different ID whether the proposal is merged or
+squashed. The file list and sources match when the trees match, but the archive
+bytes do not. If you need to review the exact archive that will be published,
+repeat the package inspection on that commit after the merge and before the
+release job publishes it.
+
 The version must not already exist on crates.io when a routine release begins. The tagged workflow may observe an existing version when a prior run published successfully but failed later. It must then verify the locally rebuilt package against the canonical crates.io checksum before continuing.
 
 ## Publishing credentials
