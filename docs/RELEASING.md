@@ -1,6 +1,6 @@
 # Release Process
 
-Releases are produced by GitHub Actions from an immutable version tag and published to crates.io with trusted publishing. No long-lived registry token is involved.
+Releases are produced by GitHub Actions from an immutable version tag and published to crates.io with trusted publishing. No long-lived registry token is involved. Automation normally proposes the version, tags the merge, and starts publication; see [Automated releases](#automated-releases).
 
 ## One-time repository setup
 
@@ -20,15 +20,27 @@ add a crates.io API token as a repository, environment, or organization secret f
 
 ## Prepare the release
 
-1. Start from an up-to-date `main` with a clean worktree.
-2. Choose the version using SemVer and the crate’s pre-1.0 compatibility policy.
-3. Update `Cargo.toml`, `Cargo.lock`, and `CHANGELOG.md` together.
-4. Replace the release’s `Unreleased` date and ensure every changelog link targets an existing tag or release.
-5. Update migration and behavior documentation for compatibility or semantic changes.
-6. Run the full matrix in [TESTING.md](../TESTING.md).
-7. Inspect the exact package contents and generated `.crate` archive.
+These changes land on `main` through ordinary reviewed pull requests, before
+automation opens the release proposal.
 
-Useful checks include:
+1. Check that the version automation will propose fits SemVer and the crate’s pre-1.0 compatibility policy. Do not bump `Cargo.toml` or `Cargo.lock` by hand outside a release proposal.
+2. Add the release’s section to `CHANGELOG.md`; automation does not edit that file.
+3. Ensure every changelog link targets an existing tag or release.
+4. Update migration and behavior documentation for compatibility or semantic changes.
+
+## Validate the release proposal
+
+The version bump exists only on the release proposal (see
+[Automated releases](#automated-releases)), so run these checks on the exact
+proposal commit under review, not on `main`. Otherwise the package listing,
+archive and dry run check the previous version.
+
+1. Note the head commit of the release proposal pull request that is under review.
+2. In a clean worktree, fetch it and check it out detached, for example
+   `git fetch origin automation/release` and then `git switch --detach <commit>`.
+   Confirm that `git status --short` prints nothing and that `Cargo.toml` shows the proposed version.
+3. Run the full matrix in [TESTING.md](../TESTING.md).
+4. Inspect the exact package contents and generated `.crate` archive:
 
 ```bash
 cargo metadata --locked --no-deps --format-version 1
@@ -37,11 +49,33 @@ cargo package --locked
 cargo publish --dry-run --locked
 ```
 
+If the proposal head changes, for example because automation updated it after
+`main` advanced, repeat these checks on the new head.
+
+The `.crate` built here is a preview of the contents, not of the published
+bytes. Cargo records the commit it was packaged from in `.cargo_vcs_info.json`,
+and the release workflow packages the commit that lands on `main`, which has a
+different ID whether the proposal is merged or squashed. Rebuilding the package
+locally from that merge commit inspects the merged source and the expected
+package contents (the file list and the sources); it does not prove which bytes
+will be uploaded. The release job verifies byte identity only after it
+publishes: it downloads the crate from crates.io and compares its checksum with
+the archive that job built and uploaded. Automation tags the merge and starts
+the publish job without waiting, and the tag limit on the `crates-io`
+environment is not an approval step. To finish the content inspection first, add
+a required reviewer to the `crates-io` environment (repository Settings,
+Environments) before you merge, and approve the job only after the inspection
+passes. The approval comes before the job builds its package, so no CI archive
+or checksum exists to compare at that point. Checking bytes before publication
+would need the workflow to make the package or its digest available before
+approval, which it does not do today. Remove the reviewer afterwards if routine
+releases should not wait.
+
 The version must not already exist on crates.io when a routine release begins. The tagged workflow may observe an existing version when a prior run published successfully but failed later. It must then verify the locally rebuilt package against the canonical crates.io checksum before continuing.
 
 ## Publishing credentials
 
-Versions 0.2.0 and 0.2.1 were published with a registry token. That fallback has been removed now that the crate exists on crates.io and its trusted publisher is configured. Never pass a crates.io token on a command line, store it in shell history, commit it, or add it as a long-lived secret. If the local rebuild does not match the canonical crates.io archive, stop and investigate; do not attach a different artifact under the same version.
+Never pass a crates.io token on a command line, store it in shell history, commit it, or add it as a long-lived secret. If the local rebuild does not match the canonical crates.io archive, stop and investigate; do not attach a different artifact under the same version.
 
 ## Automated releases
 
@@ -65,8 +99,8 @@ proposal head, and the same signature, base and tree checks pass. Auto
 Release runs `scripts/release_approval.py` from `main` as it stood before the
 merge, so a proposal cannot change the rule that approves it.
 
-This change to the workflow does not tag a version that already merged
-untagged. To recover one, either restore the last tagged version as described
+Automation does not tag a version that already merged untagged. To recover
+one, either restore the last tagged version as described
 above, or have a listed maintainer open a proposal from the current `main` that
 bumps the manifest and lockfile to the next version, titled
 `chore(release): vX.Y.Z`. Every check requires the merge itself to introduce
@@ -84,7 +118,6 @@ through its tag trigger. The reusable workflow explicitly dispatches
 cannot start another workflow.
 
 The shared workflow infers a minor bump for breaking changes before 1.0.
-For the advisory timestamp migration, this proposes 0.3.0 from 0.2.6.
 Explicit manual bump inputs still apply. Automatic refresh retains a higher
 version in an open release proposal and updates the proposal branch
 without force-pushing.
@@ -101,7 +134,7 @@ uploads anything:
 
 ```bash
 gh workflow run auto-release.yml -f dry_run=true
-gh workflow run release.yml -f dry_run=true -f version=0.2.2
+gh workflow run release.yml -f dry_run=true -f version=X.Y.Z
 ```
 
 The auto-release dry run logs the version and tag the next release would take and the files its
@@ -116,18 +149,19 @@ exists, through `cargo package` and `cargo publish --dry-run --locked`. It skips
 environment, crates.io authentication and upload, the artifact upload, and the GitHub release. It
 fails if the version is already on crates.io. A dispatch without `dry_run` rejects `version`.
 
-## Tag and publish subsequent releases
+## Tag by hand
 
-Create an annotated tag whose name exactly matches the package version:
+Automation creates the tag. Tag by hand only when it cannot, on a reviewed commit on `main` that already carries the version. The tag must be annotated and its name must exactly match the package version. Name the merge commit explicitly, because a worktree left on the release proposal commit from the validation steps would otherwise tag that commit, which the release workflow rejects when it is not on `main`:
 
 ```bash
-git tag -s v0.2.0 -m "threatflux-package-security 0.2.0"
-git push origin v0.2.0
+git fetch origin main
+git tag -s vX.Y.Z <merge-commit-on-main> -m "threatflux-package-security X.Y.Z"
+git push origin vX.Y.Z
 ```
 
 If signed tags are not available under the project’s key policy, use an annotated tag and preserve the GitHub audit trail. Never reuse or move a published release tag.
 
-The release workflow must independently verify:
+For every tag, the release workflow verifies:
 
 - the tag is a valid `vMAJOR.MINOR.PATCH` release tag;
 - the tagged commit is on `main`;
@@ -144,7 +178,7 @@ After the workflow succeeds:
 
 ```bash
 cargo search threatflux-package-security --limit 1
-cargo info threatflux-package-security@0.2.0
+cargo info threatflux-package-security@X.Y.Z
 ```
 
 Also verify:

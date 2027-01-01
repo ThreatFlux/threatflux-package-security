@@ -11,7 +11,21 @@
 
 The output is evidence for a security review—not a malware verdict, vulnerability-completeness guarantee, or substitute for sandboxing and provenance verification.
 
-> The crate is pre-1.0. Version 0.2 introduces intentional compatibility changes; see the [migration guide](docs/MIGRATING_TO_0.2.md).
+> The crate is pre-1.0, so a minor release can contain breaking changes. See the migration guides for [0.3](docs/MIGRATING_TO_0.3.md) and [0.2](docs/MIGRATING_TO_0.2.md).
+
+## Contents
+
+- [What it analyzes](#what-it-analyzes)
+- [Install](#install)
+- [Quick start](#quick-start)
+- [Choosing an analyzer explicitly](#choosing-an-analyzer-explicitly)
+- [Application-provided vulnerability databases](#application-provided-vulnerability-databases)
+- [Custom patterns](#custom-patterns)
+- [Reading results safely](#reading-results-safely)
+- [Network and filesystem behavior](#network-and-filesystem-behavior)
+- [Documentation](#documentation)
+- [Support](#support)
+- [License](#license)
 
 ## What it analyzes
 
@@ -23,9 +37,9 @@ The output is evidence for a security review—not a malware verdict, vulnerabil
 
 Important limitations:
 
-- npm tarballs and Python wheels/source archives are not accepted as direct inputs in 0.2. Unpack them into a controlled directory first.
+- npm tarballs and Python wheels/source archives are not accepted as direct inputs. Unpack them into a controlled directory first.
 - Java analysis does not decompile class files, resolve Maven/Gradle dependency graphs, validate signing certificates, or attest publisher identity.
-- Java analysis does not infer package coordinates, query an advisory database, or scan manifest text as executable code; its vulnerability and pattern result lists are empty in 0.2.
+- Java analysis does not infer package coordinates, query an advisory database, or scan manifest text as executable code; its vulnerability and pattern result lists are always empty.
 - Dependency analysis covers declarations the parser understands; it is not a complete lockfile or transitive dependency resolver.
 - The bundled vulnerability records are a small offline baseline, not a live advisory service. An empty result does not establish that a package is vulnerability-free.
 - Bundled advisory matching requires an exact subject or dependency version. Ranges, tags, URLs, wildcards, and unresolved declarations are not reported as confirmed built-in matches.
@@ -121,7 +135,7 @@ println!("direct dependencies: {}", result.dependency_analysis.direct_dependenci
 
 `PackageAnalyzer` must be in scope to call the trait method on an ecosystem analyzer. Analysis futures must be polled from an active Tokio runtime; a missing runtime returns an error.
 
-Treat returned errors as opaque and do not branch on their display text; a structured error taxonomy is planned as a focused post-0.2 API change.
+Errors are returned as `anyhow::Error`. Treat them as opaque and do not branch on their display text; there is no structured error type.
 
 ## Application-provided vulnerability databases
 
@@ -131,7 +145,7 @@ After npm/Python input parsing and validation, `check_package` is awaited sequen
 
 An injected database is therefore trusted in-process application code. It owns network authentication, redirects, timeouts, retries, response and result-size bounds, schema validation, freshness, provenance, persistence, cancellation behavior, and package-version semantics. A timeout around the async analysis cannot preempt blocking work inside synchronous `metadata`. Its `DatabaseMetadata` is exposed through `AnalysisResult::vulnerability_database_metadata`; applications should provide accurate coverage and provenance rather than implying completeness.
 
-Java has no database-injection constructor in 0.2 because the analyzer does not derive authoritative Maven coordinates from an archive filename or manifest.
+Java has no database-injection constructor because the analyzer does not derive authoritative Maven coordinates from an archive filename or manifest.
 
 ## Custom patterns
 
@@ -188,6 +202,7 @@ Injecting a database broadens the analysis boundary: its `check_package` impleme
 ## Documentation
 
 - [Behavior and guarantees](docs/BEHAVIOR.md)
+- [Migration to 0.3](docs/MIGRATING_TO_0.3.md)
 - [Migration to 0.2](docs/MIGRATING_TO_0.2.md)
 - [Testing](TESTING.md)
 - [Development](DEVELOPMENT.md)

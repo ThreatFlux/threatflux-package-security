@@ -19,6 +19,8 @@ Use the checked-in `Cargo.lock`. Although this repository publishes a library, t
 ```text
 src/
 ├── lib.rs                 unified package detection and public re-exports
+├── limits.rs              public resource limits
+├── advisory_timestamp.rs  UTC timestamp type used by advisory records
 ├── analyzers/
 │   ├── npm.rs             package.json, dependencies, and scripts
 │   ├── python.rs          Python project metadata and setup signals
@@ -30,7 +32,7 @@ src/
 │   ├── risk.rs            aggregate triage scoring
 │   └── vulnerability.rs   advisory types and database trait
 ├── vulnerability_db/      bundled per-ecosystem advisory baselines
-└── utils/                 version and package-name helpers
+└── utils/                 bounded input, version, and package-name helpers
 ```
 
 `PackageSecurityAnalyzer` routes a caller-selected path to an ecosystem analyzer. `PackageAnalyzer` and `AnalysisResult` provide the shared abstraction, while typed analyzer results retain ecosystem-specific details.

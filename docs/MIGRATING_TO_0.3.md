@@ -1,4 +1,4 @@
-# Migrating advisory timestamps to 0.3
+# Migrating to 0.3
 
 `Vulnerability::published_date`, `Vulnerability::updated_date`, and
 `DatabaseStatistics::last_updated` now take `Option<AdvisoryTimestamp>`.
