@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 use zip::ZipArchive;
+use zip::read::ZipFile;
 
 use crate::core::risk::{Finding, FindingType, RiskLevel};
 use crate::core::{
@@ -141,33 +142,7 @@ impl JavaAnalyzer {
     fn inspect_archive(path: &Path) -> Result<ArchiveInspection> {
         let archive_type = Self::detect_archive_type(path)
             .ok_or_else(|| anyhow::anyhow!("unsupported Java archive extension"))?;
-        let metadata = std::fs::symlink_metadata(path)
-            .with_context(|| format!("failed to inspect Java archive {path:?}"))?;
-        if metadata.file_type().is_symlink() {
-            bail!("refusing symlinked Java archive: {path:?}");
-        }
-        if !metadata.is_file() {
-            bail!("Java archive is not a regular file: {path:?}");
-        }
-        if metadata.len() > crate::limits::MAX_ARCHIVE_BYTES {
-            bail!(
-                "Java archive exceeds the {}-byte compressed-size limit",
-                crate::limits::MAX_ARCHIVE_BYTES
-            );
-        }
-
-        let file = std::fs::File::open(path)
-            .with_context(|| format!("failed to open Java archive {path:?}"))?;
-        let opened_metadata = file.metadata()?;
-        if !same_file_identity(&metadata, &opened_metadata) {
-            bail!("Java archive changed while it was being opened");
-        }
-        if opened_metadata.len() > crate::limits::MAX_ARCHIVE_BYTES
-            || opened_metadata.len() != metadata.len()
-        {
-            bail!("Java archive changed size while it was being opened");
-        }
-        let mut file = file;
+        let (mut file, opened_metadata) = open_archive(path)?;
         preflight_zip_directory(&mut file, opened_metadata.len())?;
         let final_identity_handle = file.try_clone()?;
         let mut archive = ZipArchive::new(file).context("invalid Java ZIP archive")?;
@@ -178,128 +153,27 @@ impl JavaAnalyzer {
             );
         }
 
-        let mut manifest_index = None;
-        let mut has_signature_block_entry = false;
-        let mut total_uncompressed = 0u64;
-        let mut security_analysis = JavaSecurityAnalysis {
-            has_native_libraries: false,
-        };
-
-        for i in 0..archive.len() {
-            let file = archive.by_index(i)?;
-            let name = file
-                .name()
-                .context("Java archive contains an invalid entry name")?;
-            if name.len() > crate::limits::MAX_ARCHIVE_ENTRY_NAME_BYTES {
-                bail!("Java archive contains an overlong entry name");
-            }
-            if is_unsafe_archive_entry_name(name.as_ref()) || file.enclosed_name().is_none() {
-                bail!("Java archive contains an unsafe entry path");
-            }
-            if file.is_symlink() {
-                bail!("Java archive contains a symbolic-link entry");
-            }
-            if file.encrypted() {
-                bail!("encrypted Java archive entries are unsupported");
-            }
-            if file.size() > crate::limits::MAX_ARCHIVE_ENTRY_BYTES {
-                bail!("Java archive entry exceeds the configured uncompressed-size limit");
-            }
-            total_uncompressed = total_uncompressed
-                .checked_add(file.size())
-                .ok_or_else(|| anyhow::anyhow!("Java archive size accounting overflow"))?;
-            if total_uncompressed > crate::limits::MAX_ARCHIVE_TOTAL_UNCOMPRESSED_BYTES {
-                bail!("Java archive exceeds the aggregate uncompressed-size limit");
-            }
-
-            if name == "META-INF/MANIFEST.MF" {
-                manifest_index = Some(i);
-                if file.size() > crate::limits::MAX_MANIFEST_BYTES {
-                    bail!("Java manifest exceeds the configured size limit");
-                }
-            }
-            let lowercase_name = name.to_ascii_lowercase();
-            if let Some(signature_name) = lowercase_name.strip_prefix("meta-inf/")
-                && !signature_name.contains('/')
-                && signature_name
-                    .rsplit_once('.')
-                    .is_some_and(|(base, extension)| {
-                        !base.is_empty() && matches!(extension, "rsa" | "dsa" | "ec")
-                    })
-            {
-                has_signature_block_entry = true;
-            }
-            if !file.is_dir()
-                && (lowercase_name.ends_with(".so")
-                    || lowercase_name.ends_with(".dll")
-                    || lowercase_name.ends_with(".dylib"))
-            {
-                security_analysis.has_native_libraries = true;
-            }
-        }
-
-        let manifest_attributes = if let Some(index) = manifest_index {
-            let mut manifest = archive.by_index(index)?;
-            let mut bytes = Vec::with_capacity(usize::try_from(manifest.size()).unwrap_or(0));
-            manifest
-                .by_ref()
-                .take(crate::limits::MAX_MANIFEST_BYTES.saturating_add(1))
-                .read_to_end(&mut bytes)?;
-            if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > crate::limits::MAX_MANIFEST_BYTES {
-                bail!("Java manifest exceeds the configured size limit");
-            }
-            let content = String::from_utf8(bytes).context("Java manifest is not valid UTF-8")?;
-            parse_manifest(&content)?
-        } else {
-            BTreeMap::new()
+        let entries = inspect_entries(&mut archive)?;
+        let manifest_attributes = match entries.manifest_index {
+            Some(index) => read_manifest(&mut archive, index)?,
+            None => BTreeMap::new(),
         };
         let repeated_names = repeated_entry_names(&archive, &final_identity_handle)?;
-        let final_metadata = final_identity_handle.metadata()?;
-        if !same_file_identity(&opened_metadata, &final_metadata)
-            || final_metadata.len() != opened_metadata.len()
-        {
-            bail!("Java archive changed during analysis");
-        }
+        check_unchanged(&final_identity_handle, &opened_metadata)?;
 
-        let main_class = manifest_attributes.get("main-class").cloned();
-
-        // Extract metadata
-        let metadata = PackageMetadata {
-            name: path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("unknown")
-                .to_string(),
-            version: manifest_attributes
-                .get("implementation-version")
-                .or_else(|| manifest_attributes.get("bundle-version"))
-                .cloned()
-                .unwrap_or_else(|| "unknown".to_string()),
-            description: manifest_attributes
-                .get("bundle-description")
-                .or_else(|| manifest_attributes.get("implementation-title"))
-                .cloned(),
-            author: manifest_attributes
-                .get("implementation-vendor")
-                .or_else(|| manifest_attributes.get("bundle-vendor"))
-                .cloned(),
-            license: manifest_attributes.get("bundle-license").cloned(),
-            homepage: manifest_attributes.get("bundle-docurl").cloned(),
-            repository: None,
-            keywords: vec![],
-            publish_date: None,
-        };
+        let metadata = java_metadata(path, &manifest_attributes);
         validate_java_metadata(&metadata)?;
-
         Ok(ArchiveInspection {
             package: JavaPackage {
                 metadata,
                 archive_type,
-                main_class,
+                main_class: manifest_attributes.get("main-class").cloned(),
                 manifest_attributes,
-                has_signature_block_entry,
+                has_signature_block_entry: entries.has_signature_block,
             },
-            security_analysis,
+            security_analysis: JavaSecurityAnalysis {
+                has_native_libraries: entries.has_native_libraries,
+            },
             repeated_names,
         })
     }
@@ -411,6 +285,158 @@ impl PackageAnalyzer for JavaAnalyzer {
 
     fn supported_extensions(&self) -> Vec<&str> {
         vec!["jar", "war", "ear", "apk", "aar"]
+    }
+}
+
+/// Open an archive that is a regular file within the size limit, and return its metadata too.
+fn open_archive(path: &Path) -> Result<(std::fs::File, std::fs::Metadata)> {
+    let metadata = std::fs::symlink_metadata(path)
+        .with_context(|| format!("failed to inspect Java archive {path:?}"))?;
+    if metadata.file_type().is_symlink() {
+        bail!("refusing symlinked Java archive: {path:?}");
+    }
+    if !metadata.is_file() {
+        bail!("Java archive is not a regular file: {path:?}");
+    }
+    if metadata.len() > crate::limits::MAX_ARCHIVE_BYTES {
+        bail!(
+            "Java archive exceeds the {}-byte compressed-size limit",
+            crate::limits::MAX_ARCHIVE_BYTES
+        );
+    }
+
+    let file = std::fs::File::open(path)
+        .with_context(|| format!("failed to open Java archive {path:?}"))?;
+    let opened_metadata = file.metadata()?;
+    if !same_file_identity(&metadata, &opened_metadata) {
+        bail!("Java archive changed while it was being opened");
+    }
+    if opened_metadata.len() > crate::limits::MAX_ARCHIVE_BYTES
+        || opened_metadata.len() != metadata.len()
+    {
+        bail!("Java archive changed size while it was being opened");
+    }
+    Ok((file, opened_metadata))
+}
+
+fn check_unchanged(file: &std::fs::File, opened_metadata: &std::fs::Metadata) -> Result<()> {
+    let final_metadata = file.metadata()?;
+    if !same_file_identity(opened_metadata, &final_metadata)
+        || final_metadata.len() != opened_metadata.len()
+    {
+        bail!("Java archive changed during analysis");
+    }
+    Ok(())
+}
+
+/// What the entry headers of an archive say.
+#[derive(Debug, Default)]
+struct EntrySummary {
+    manifest_index: Option<usize>,
+    has_signature_block: bool,
+    has_native_libraries: bool,
+}
+
+/// Check the header of every entry, and refuse the archive if one is unsafe or too large.
+fn inspect_entries(archive: &mut ZipArchive<std::fs::File>) -> Result<EntrySummary> {
+    let mut summary = EntrySummary::default();
+    let mut total_uncompressed = 0u64;
+    for index in 0..archive.len() {
+        let entry = archive.by_index(index)?;
+        let name = entry
+            .name()
+            .context("Java archive contains an invalid entry name")?;
+        check_entry(&entry, &name)?;
+        total_uncompressed = total_uncompressed
+            .checked_add(entry.size())
+            .ok_or_else(|| anyhow::anyhow!("Java archive size accounting overflow"))?;
+        if total_uncompressed > crate::limits::MAX_ARCHIVE_TOTAL_UNCOMPRESSED_BYTES {
+            bail!("Java archive exceeds the aggregate uncompressed-size limit");
+        }
+
+        if name == "META-INF/MANIFEST.MF" {
+            summary.manifest_index = Some(index);
+            if entry.size() > crate::limits::MAX_MANIFEST_BYTES {
+                bail!("Java manifest exceeds the configured size limit");
+            }
+        }
+        let lowercase_name = name.to_ascii_lowercase();
+        summary.has_signature_block |= is_signature_block_name(&lowercase_name);
+        summary.has_native_libraries |= !entry.is_dir() && is_native_library_name(&lowercase_name);
+    }
+    Ok(summary)
+}
+
+fn check_entry(entry: &ZipFile<'_, std::fs::File>, name: &str) -> Result<()> {
+    if name.len() > crate::limits::MAX_ARCHIVE_ENTRY_NAME_BYTES {
+        bail!("Java archive contains an overlong entry name");
+    }
+    if is_unsafe_archive_entry_name(name) || entry.enclosed_name().is_none() {
+        bail!("Java archive contains an unsafe entry path");
+    }
+    if entry.is_symlink() {
+        bail!("Java archive contains a symbolic-link entry");
+    }
+    if entry.encrypted() {
+        bail!("encrypted Java archive entries are unsupported");
+    }
+    if entry.size() > crate::limits::MAX_ARCHIVE_ENTRY_BYTES {
+        bail!("Java archive entry exceeds the configured uncompressed-size limit");
+    }
+    Ok(())
+}
+
+fn is_signature_block_name(lowercase_name: &str) -> bool {
+    lowercase_name
+        .strip_prefix("meta-inf/")
+        .filter(|name| !name.contains('/'))
+        .and_then(|name| name.rsplit_once('.'))
+        .is_some_and(|(base, extension)| {
+            !base.is_empty() && matches!(extension, "rsa" | "dsa" | "ec")
+        })
+}
+
+fn is_native_library_name(lowercase_name: &str) -> bool {
+    [".so", ".dll", ".dylib"]
+        .iter()
+        .any(|extension| lowercase_name.ends_with(extension))
+}
+
+fn read_manifest(
+    archive: &mut ZipArchive<std::fs::File>,
+    index: usize,
+) -> Result<BTreeMap<String, String>> {
+    let mut manifest = archive.by_index(index)?;
+    let mut bytes = Vec::with_capacity(usize::try_from(manifest.size()).unwrap_or(0));
+    manifest
+        .by_ref()
+        .take(crate::limits::MAX_MANIFEST_BYTES.saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > crate::limits::MAX_MANIFEST_BYTES {
+        bail!("Java manifest exceeds the configured size limit");
+    }
+    let content = String::from_utf8(bytes).context("Java manifest is not valid UTF-8")?;
+    parse_manifest(&content)
+}
+
+/// The package metadata that the file name and the manifest give.
+fn java_metadata(path: &Path, manifest: &BTreeMap<String, String>) -> PackageMetadata {
+    let first_of = |keys: [&str; 2]| keys.iter().find_map(|key| manifest.get(*key)).cloned();
+    PackageMetadata {
+        name: path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("unknown")
+            .to_string(),
+        version: first_of(["implementation-version", "bundle-version"])
+            .unwrap_or_else(|| "unknown".to_string()),
+        description: first_of(["bundle-description", "implementation-title"]),
+        author: first_of(["implementation-vendor", "bundle-vendor"]),
+        license: manifest.get("bundle-license").cloned(),
+        homepage: manifest.get("bundle-docurl").cloned(),
+        repository: None,
+        keywords: vec![],
+        publish_date: None,
     }
 }
 
@@ -779,7 +805,9 @@ mod tests {
     async fn repeated_names_are_listed_up_to_the_evidence_limit() {
         let directory = tempfile::tempdir().expect("temporary directory");
         let path = directory.path().join("many.jar");
-        let names: Vec<_> = (0..100).map(|index| format!("{index:03}\u{1}/x")).collect();
+        let names: Vec<_> = (0..100)
+            .map(|index| format!("{index:03}\u{202e}/x.y"))
+            .collect();
         write_zip_with_repeated_names(
             &path,
             names
@@ -794,7 +822,7 @@ mod tests {
             finding.evidence.len(),
             crate::limits::MAX_EVIDENCE_PER_PATTERN
         );
-        assert_eq!(finding.evidence[0], r"000\u{1}/x: 2 entries");
+        assert_eq!(finding.evidence[0], r"000\u{202e}/x.y: 2 entries");
     }
 
     #[test]
