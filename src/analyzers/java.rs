@@ -143,7 +143,7 @@ impl JavaAnalyzer {
         let archive_type = Self::detect_archive_type(path)
             .ok_or_else(|| anyhow::anyhow!("unsupported Java archive extension"))?;
         let (mut file, opened_metadata) = open_archive(path)?;
-        let entry_count = preflight_zip_directory(&mut file, opened_metadata.len())?;
+        preflight_zip_directory(&mut file, opened_metadata.len())?;
         let final_identity_handle = file.try_clone()?;
         let mut archive = ZipArchive::new(file).context("invalid Java ZIP archive")?;
         if archive.len() > crate::limits::MAX_ARCHIVE_ENTRIES {
@@ -161,7 +161,7 @@ impl JavaAnalyzer {
         let repeated_names = repeated_entry_names(
             &final_identity_handle,
             archive.central_directory_start(),
-            entry_count,
+            entries.last_header,
         )?;
         check_unchanged(&final_identity_handle, &opened_metadata)?;
 
@@ -336,6 +336,8 @@ fn check_unchanged(file: &std::fs::File, opened_metadata: &std::fs::Metadata) ->
 /// What the entry headers of an archive say.
 #[derive(Debug, Default)]
 struct EntrySummary {
+    /// Where the last header that the ZIP reader read starts. It never drops that one.
+    last_header: Option<u64>,
     manifest_index: Option<usize>,
     has_signature_block: bool,
     has_native_libraries: bool,
@@ -351,6 +353,7 @@ fn inspect_entries(archive: &mut ZipArchive<std::fs::File>) -> Result<EntrySumma
             .name()
             .context("Java archive contains an invalid entry name")?;
         check_entry(&entry, &name)?;
+        summary.last_header = summary.last_header.max(Some(entry.central_header_start()));
         total_uncompressed = total_uncompressed
             .checked_add(entry.size())
             .ok_or_else(|| anyhow::anyhow!("Java archive size accounting overflow"))?;
@@ -539,18 +542,18 @@ struct NameUse {
 
 /// The names that more than one entry has, with the number of those entries.
 ///
-/// The ZIP reader keeps only the last entry with each name, so this reads the headers in the
-/// central directory again. An entry can have two names: a Unicode Path extra field replaces the
+/// The ZIP reader keeps only the last entry with each name, so this reads the same headers in the
+/// central directory again, up to the last one. An entry can have two names: a Unicode Path extra field replaces the
 /// one in the header for this reader, but other tools can ignore the field. Both names count.
 fn repeated_entry_names(
     file: &std::fs::File,
     directory_start: u64,
-    entry_count: usize,
+    last_header: Option<u64>,
 ) -> Result<BTreeMap<String, usize>> {
     let mut reader = BufReader::new(file);
     reader.seek(SeekFrom::Start(directory_start))?;
     let mut names: BTreeMap<String, NameUse> = BTreeMap::new();
-    for _ in 0..entry_count {
+    while Some(reader.stream_position()?) <= last_header {
         let (header_name, read_as) = read_entry_names(&mut reader)?;
         let mut count = |name: String| {
             let used = names.entry(name).or_insert_with(|| NameUse {
@@ -651,8 +654,7 @@ fn is_unsafe_archive_entry_name(name: &str) -> bool {
         || name.contains("//")
 }
 
-/// Find the end record of a ZIP archive.
-fn read_end_record(file: &mut std::fs::File, file_len: u64) -> Result<Vec<u8>> {
+fn preflight_zip_directory(file: &mut std::fs::File, file_len: u64) -> Result<()> {
     const EOCD_MIN_BYTES: u64 = 22;
     const MAX_COMMENT_BYTES: u64 = u16::MAX as u64;
     if file_len < EOCD_MIN_BYTES {
@@ -672,13 +674,7 @@ fn read_end_record(file: &mut std::fs::File, file_len: u64) -> Result<Vec<u8>> {
                 })
         })
         .ok_or_else(|| anyhow::anyhow!("Java archive has no valid ZIP end record"))?;
-    Ok(tail[eocd_offset..eocd_offset + EOCD_MIN_BYTES as usize].to_vec())
-}
-
-/// Check the size of the central directory before the ZIP reader allocates memory for it, and
-/// return the number of entries that the archive declares.
-fn preflight_zip_directory(file: &mut std::fs::File, file_len: u64) -> Result<usize> {
-    let eocd = read_end_record(file, file_len)?;
+    let eocd = &tail[eocd_offset..eocd_offset + EOCD_MIN_BYTES as usize];
     let disk = read_u16(&eocd[4..6]).unwrap_or(u16::MAX);
     let directory_disk = read_u16(&eocd[6..8]).unwrap_or(u16::MAX);
     let entries_on_disk = read_u16(&eocd[8..10]).unwrap_or(u16::MAX);
@@ -705,7 +701,7 @@ fn preflight_zip_directory(file: &mut std::fs::File, file_len: u64) -> Result<us
         bail!("Java ZIP central directory lies outside the archive");
     }
     file.seek(SeekFrom::Start(0))?;
-    Ok(usize::from(entries))
+    Ok(())
 }
 
 fn read_u16(bytes: &[u8]) -> Option<u16> {
@@ -879,23 +875,40 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn headers_after_the_declared_entries_are_not_read() {
+    async fn repeated_names_come_from_the_headers_that_the_zip_reader_uses() {
         let directory = tempfile::tempdir().expect("temporary directory");
-        let path = directory.path().join("stray.jar");
+        let path = directory.path().join("ends.jar");
         let entries = vec![("lib/data", vec![1]), ("lib/data", vec![2])];
         write_zip_with_repeated_names(&path, entries);
-        let mut bytes = std::fs::read(&path).expect("read test archive");
-        let end = bytes.len() - 22;
-        let stray = b"PK\x01\x02";
-        bytes.splice(end..end, *stray);
-        // The directory includes the stray bytes, so that it still ends at the end record
-        let size = u32::from_le_bytes(bytes[end + 16..end + 20].try_into().expect("size")) + 4;
-        bytes[end + 16..end + 20].copy_from_slice(&size.to_le_bytes());
-        std::fs::write(&path, bytes).expect("write test archive");
+        let bytes = std::fs::read(&path).expect("read test archive");
+        let (headers, end) = bytes.split_at(bytes.len() - 22);
+        let end_record = |entry_count: u8, comment: &[u8]| {
+            let mut record = end.to_vec();
+            (record[8], record[10]) = (entry_count, entry_count);
+            record[20] = u8::try_from(comment.len()).expect("comment length");
+            [&record, comment].concat()
+        };
 
-        let result = analyze(&path).await;
-        let finding = &result.risk_assessment.detailed_findings[0];
-        assert_eq!(finding.evidence, ["lib/data: 2 entries"]);
+        // A stray header after the declared ones
+        let mut stray = [headers, b"PK\x01\x02", end].concat();
+        let size = stray.len() - 10;
+        stray[size] += 4;
+        // The reader uses the end record in the comment of the other one
+        let more = end_record(1, &[&end_record(2, b"")[..], b"x"].concat());
+        let none = end_record(
+            2,
+            &[&[b"PK\x05\x06", &[0; 18][..]].concat()[..], b"x"].concat(),
+        );
+        for (archive, evidence) in [
+            (stray, vec!["lib/data: 2 entries"]),
+            ([headers, &more].concat(), vec!["lib/data: 2 entries"]),
+            ([headers, &none].concat(), vec![]),
+        ] {
+            std::fs::write(&path, archive).expect("write test archive");
+            let findings = analyze(&path).await.risk_assessment.detailed_findings;
+            let found: Vec<_> = findings.into_iter().flat_map(|f| f.evidence).collect();
+            assert_eq!(found, evidence);
+        }
     }
 
     #[tokio::test]
