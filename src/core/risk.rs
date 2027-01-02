@@ -344,7 +344,8 @@ impl RiskCalculator {
                 };
                 score * weight
             })
-            .sum::<f32>()
+            // The sum of no numbers is -0.0
+            .fold(0.0_f32, |total, score| total + score)
             .min(100.0);
 
         Ok(RiskScore {
@@ -485,6 +486,14 @@ mod tests {
             .expect("valid score");
         assert_eq!(typo.total_score, 25.0);
         assert_eq!(typo.risk_level, RiskLevel::Low);
+    }
+
+    #[test]
+    fn a_score_without_signals_is_not_negative_zero() {
+        let score = RiskCalculator::new()
+            .calculate(&[], &[], false, None, 100.0)
+            .expect("valid score");
+        assert_eq!(format!("{:.1}", score.total_score), "0.0");
     }
 
     #[test]
