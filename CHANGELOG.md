@@ -15,6 +15,7 @@ Some early versions, such as 0.1.7, have no section here. [GitHub Releases](http
   repetition was not reported before. The archive is still accepted, its score does
   not change, and the analysis still uses the last entry with each name. See
   [Behavior and guarantees](docs/BEHAVIOR.md#java).
+- A package without any risk signal has the score `0.0` instead of `-0.0`.
 
 ### Changed
 
