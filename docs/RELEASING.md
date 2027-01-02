@@ -94,7 +94,8 @@ newer commit. Rerun the failed check if the failure was temporary. If the
 version still remains untagged, restore the last tagged manifest and lockfile
 version through a reviewed PR so automation can propose the release again. In
 the same PR, move the entries of the untagged version in `CHANGELOG.md` back
-under `Unreleased`, and remove its heading and any link that was added for it.
+under `Unreleased`, remove its heading and its link at the end of the file, and
+make the `[Unreleased]` link compare from the last tag again.
 A maintainer listed in `REVIEWED_RELEASE_AUTHORS` in `auto-release.yml` may
 instead open the proposal from `automation/release` themselves, with the same
 title and signed commits. Automation tags its merge only when someone other
@@ -109,9 +110,10 @@ version as described above, or have a listed maintainer open a proposal from
 the current `main` that bumps the manifest and lockfile to the next version,
 titled `chore(release): vX.Y.Z`. Every check requires the merge itself to
 introduce the version, so the untagged version cannot be proposed again; it is
-skipped and its changes ship in the next version. Rename its `CHANGELOG.md`
-section to the next version in that proposal. Merge the proposal against
-the same `main` commit.
+skipped and its changes ship in the next version. In that proposal,
+rename its `CHANGELOG.md` section to the next version, and change its link and
+the `[Unreleased]` link at the end of the file to that version too. Merge the
+proposal against the same `main` commit.
 
 The workflow uses an installation token from the ThreatFlux automation
 GitHub App (organization variable `TF_AUTOMATION_APP_ID` and secret
