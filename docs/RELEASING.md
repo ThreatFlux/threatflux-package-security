@@ -24,7 +24,7 @@ These changes land on `main` through ordinary reviewed pull requests, before
 automation opens the release proposal.
 
 1. Check that the version automation will propose fits SemVer and the crate’s pre-1.0 compatibility policy. Do not bump `Cargo.toml` or `Cargo.lock` by hand outside a release proposal.
-2. Add the release’s section to `CHANGELOG.md`; automation does not edit that file.
+2. Keep the release’s entries under `Unreleased` in `CHANGELOG.md`; the release proposal moves them into a dated section for the version.
 3. Ensure every changelog link targets an existing tag or release.
 4. Update migration and behavior documentation for compatibility or semantic changes.
 
@@ -92,7 +92,10 @@ review the updated version. If CI or Security fails on the merge commit, Auto
 Release names the version and fails, or only warns if both also started for a
 newer commit. Rerun the failed check if the failure was temporary. If the
 version still remains untagged, restore the last tagged manifest and lockfile
-version through a reviewed PR so automation can propose the release again.
+version through a reviewed PR so automation can propose the release again. In
+the same PR, move the entries of the untagged version in `CHANGELOG.md` back
+under `Unreleased`, remove its heading and its link at the end of the file, and
+make the `[Unreleased]` link compare from the last tag again.
 A maintainer listed in `REVIEWED_RELEASE_AUTHORS` in `auto-release.yml` may
 instead open the proposal from `automation/release` themselves, with the same
 title and signed commits. Automation tags its merge only when someone other
@@ -107,8 +110,10 @@ version as described above, or have a listed maintainer open a proposal from
 the current `main` that bumps the manifest and lockfile to the next version,
 titled `chore(release): vX.Y.Z`. Every check requires the merge itself to
 introduce the version, so the untagged version cannot be proposed again; it is
-skipped and its changes ship in the next version. Merge the proposal against
-the same `main` commit.
+skipped and its changes ship in the next version. In that proposal,
+rename its `CHANGELOG.md` section to the next version, and change its link and
+the `[Unreleased]` link at the end of the file to that version too. Merge the
+proposal against the same `main` commit.
 
 The workflow uses an installation token from the ThreatFlux automation
 GitHub App (organization variable `TF_AUTOMATION_APP_ID` and secret
