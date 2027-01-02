@@ -6,7 +6,7 @@ Some early versions, such as 0.1.7, have no section here. [GitHub Releases](http
 
 ## [Unreleased]
 
-## [0.3.4] - 2027-01-02
+## 0.3.4 - 2027-01-02
 
 ### Fixed
 
@@ -193,8 +193,7 @@ this release.
 - Initial npm, Python, and Java analysis APIs.
 - Bundled vulnerability records, pattern matching, risk scoring, and typosquatting heuristics.
 
-[Unreleased]: https://github.com/ThreatFlux/threatflux-package-security/compare/v0.3.4...HEAD
-[0.3.4]: https://github.com/ThreatFlux/threatflux-package-security/releases/tag/v0.3.4
+[Unreleased]: https://github.com/ThreatFlux/threatflux-package-security/compare/v0.3.3...HEAD
 [0.3.3]: https://github.com/ThreatFlux/threatflux-package-security/releases/tag/v0.3.3
 [0.3.2]: https://github.com/ThreatFlux/threatflux-package-security/releases/tag/v0.3.2
 [0.3.0]: https://github.com/ThreatFlux/threatflux-package-security/releases/tag/v0.3.0
