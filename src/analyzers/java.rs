@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::io::{BufReader, Read, Seek, SeekFrom};
+use std::io::{BufReader, Cursor, Read, Seek, SeekFrom};
 use std::path::Path;
 use zip::ZipArchive;
 use zip::read::ZipFile;
@@ -143,7 +143,7 @@ impl JavaAnalyzer {
         let archive_type = Self::detect_archive_type(path)
             .ok_or_else(|| anyhow::anyhow!("unsupported Java archive extension"))?;
         let (mut file, opened_metadata) = open_archive(path)?;
-        preflight_zip_directory(&mut file, opened_metadata.len())?;
+        let entry_count = preflight_zip_directory(&mut file, opened_metadata.len())?;
         let final_identity_handle = file.try_clone()?;
         let mut archive = ZipArchive::new(file).context("invalid Java ZIP archive")?;
         if archive.len() > crate::limits::MAX_ARCHIVE_ENTRIES {
@@ -158,7 +158,11 @@ impl JavaAnalyzer {
             Some(index) => read_manifest(&mut archive, index)?,
             None => BTreeMap::new(),
         };
-        let repeated_names = repeated_entry_names(&archive, &final_identity_handle)?;
+        let repeated_names = repeated_entry_names(
+            &final_identity_handle,
+            archive.central_directory_start(),
+            entry_count,
+        )?;
         check_unchanged(&final_identity_handle, &opened_metadata)?;
 
         let metadata = java_metadata(path, &manifest_attributes);
@@ -524,50 +528,84 @@ fn validate_java_metadata(metadata: &PackageMetadata) -> Result<()> {
     Ok(())
 }
 
-/// The names that more than one entry has. The ZIP reader keeps only the last of them, so this
-/// reads the headers in the central directory again.
+/// The entries that have one name.
+struct NameUse {
+    entries: usize,
+    /// The name that the ZIP reader gives the first of them.
+    read_as: String,
+    /// Whether the reader gives another of them a different name.
+    mixed: bool,
+}
+
+/// The names that more than one entry has, with the number of those entries.
+///
+/// The ZIP reader keeps only the last entry with each name, so this reads the headers in the
+/// central directory again. An entry can have two names: a Unicode Path extra field replaces the
+/// one in the header for this reader, but other tools can ignore the field. Both names count.
 fn repeated_entry_names(
-    archive: &ZipArchive<std::fs::File>,
     file: &std::fs::File,
+    directory_start: u64,
+    entry_count: usize,
 ) -> Result<BTreeMap<String, usize>> {
-    const HEADER_SIGNATURE: &[u8] = b"PK\x01\x02";
-    if !archive.has_duplicate_names() {
-        return Ok(BTreeMap::new());
-    }
     let mut reader = BufReader::new(file);
-    reader.seek(SeekFrom::Start(archive.central_directory_start()))?;
-    let mut counts = vec![0_usize; archive.len()];
-    loop {
-        // The end record follows the last header, and is shorter than one
-        let mut signature = [0; 4];
-        reader.read_exact(&mut signature)?;
-        if signature != HEADER_SIGNATURE {
-            break;
+    reader.seek(SeekFrom::Start(directory_start))?;
+    let mut names: BTreeMap<String, NameUse> = BTreeMap::new();
+    for _ in 0..entry_count {
+        let (header_name, read_as) = read_entry_names(&mut reader)?;
+        let mut count = |name: String| {
+            let used = names.entry(name).or_insert_with(|| NameUse {
+                entries: 0,
+                read_as: read_as.clone(),
+                mixed: false,
+            });
+            used.entries += 1;
+            used.mixed |= used.read_as != read_as;
+        };
+        if header_name != read_as {
+            count(header_name);
         }
-        let mut header = [0; 42];
-        reader.read_exact(&mut header)?;
-        let length = |at: usize| usize::from(u16::from_le_bytes([header[at], header[at + 1]]));
-        let (extra_and_comment, mut name) = (length(26) + length(28), vec![0; length(24)]);
-        reader.read_exact(&mut name)?;
-        reader.seek_relative(i64::try_from(extra_and_comment)?)?;
-        if let Some(index) = archive.index_for_name_raw(&name) {
-            counts[index] += 1;
-        }
+        count(read_as.clone());
     }
-    let mut repeated = BTreeMap::new();
-    for (index, count) in counts
+    // If all entries with one name get the same other name, that one is enough
+    names.retain(|name, used| used.entries > 1 && (used.mixed || used.read_as == *name));
+    Ok(names
         .into_iter()
-        .enumerate()
-        .filter(|(_, count)| *count > 1)
-    {
-        let name = archive
-            .name_for_index(index)
-            .context("Java archive lost an entry")?
-            .context("Java archive contains an invalid entry name")?;
-        // Two names can read the same if only one of them is marked as UTF-8
-        *repeated.entry(name.into_owned()).or_default() += count;
-    }
-    Ok(repeated)
+        .map(|(name, used)| (name, used.entries))
+        .collect())
+}
+
+/// Read the next header in the central directory, and return the name in it and the name that the
+/// ZIP reader gives the entry.
+fn read_entry_names(reader: &mut impl Read) -> Result<(String, String)> {
+    const FIXED_BYTES: usize = 46;
+    let mut header = vec![0; FIXED_BYTES];
+    reader.read_exact(&mut header)?;
+    let length = |at: usize| usize::from(u16::from_le_bytes([header[at], header[at + 1]]));
+    let name_end = FIXED_BYTES + length(28);
+    let header_end = name_end + length(30) + length(32);
+    header.resize(header_end, 0);
+    reader.read_exact(&mut header[FIXED_BYTES..])?;
+
+    let read_as = name_from_header(&header, name_end)?;
+    // The same header without its extra fields and comment
+    header.truncate(name_end);
+    header[30..34].fill(0);
+    Ok((name_from_header(&header, name_end)?, read_as))
+}
+
+/// The name that the ZIP reader gives the entry with this central directory header. To apply
+/// extra fields and encodings as the reader does, this asks it about an archive with one entry.
+fn name_from_header(header: &[u8], name_end: usize) -> Result<String> {
+    let mut bytes = header.to_vec();
+    bytes.extend(b"PK\x05\x06\0\0\0\0\x01\0\x01\0");
+    bytes.extend(u32::try_from(header.len())?.to_le_bytes());
+    bytes.extend([0; 6]);
+    let archive = ZipArchive::new(Cursor::new(bytes)).context("invalid Java ZIP entry header")?;
+    Ok(match archive.name_for_index(0) {
+        Some(Ok(name)) => name.into_owned(),
+        // Only an entry that the analysis doesn't use can still have an invalid name here
+        _ => String::from_utf8_lossy(&header[46..name_end]).into_owned(),
+    })
 }
 
 /// Archives from real build tools can have repeated names, so this is not an error.
@@ -588,7 +626,7 @@ fn repeated_names_finding(
         title: "Repeated entry names".to_string(),
         description: format!(
             "{occur} more than once. Tools can use different entries with the same name, and \
-             this analysis checked only the last one of each. Build tools can cause this too, so \
+             this analysis can have skipped some of them. Build tools can cause this too, so \
              compare the entries before you rely on the archive."
         ),
         evidence: repeated_names
@@ -613,7 +651,8 @@ fn is_unsafe_archive_entry_name(name: &str) -> bool {
         || name.contains("//")
 }
 
-fn preflight_zip_directory(file: &mut std::fs::File, file_len: u64) -> Result<()> {
+/// Find the end record of a ZIP archive.
+fn read_end_record(file: &mut std::fs::File, file_len: u64) -> Result<Vec<u8>> {
     const EOCD_MIN_BYTES: u64 = 22;
     const MAX_COMMENT_BYTES: u64 = u16::MAX as u64;
     if file_len < EOCD_MIN_BYTES {
@@ -633,7 +672,13 @@ fn preflight_zip_directory(file: &mut std::fs::File, file_len: u64) -> Result<()
                 })
         })
         .ok_or_else(|| anyhow::anyhow!("Java archive has no valid ZIP end record"))?;
-    let eocd = &tail[eocd_offset..eocd_offset + EOCD_MIN_BYTES as usize];
+    Ok(tail[eocd_offset..eocd_offset + EOCD_MIN_BYTES as usize].to_vec())
+}
+
+/// Check the size of the central directory before the ZIP reader allocates memory for it, and
+/// return the number of entries that the archive declares.
+fn preflight_zip_directory(file: &mut std::fs::File, file_len: u64) -> Result<usize> {
+    let eocd = read_end_record(file, file_len)?;
     let disk = read_u16(&eocd[4..6]).unwrap_or(u16::MAX);
     let directory_disk = read_u16(&eocd[6..8]).unwrap_or(u16::MAX);
     let entries_on_disk = read_u16(&eocd[8..10]).unwrap_or(u16::MAX);
@@ -660,7 +705,7 @@ fn preflight_zip_directory(file: &mut std::fs::File, file_len: u64) -> Result<()
         bail!("Java ZIP central directory lies outside the archive");
     }
     file.seek(SeekFrom::Start(0))?;
-    Ok(())
+    Ok(usize::from(entries))
 }
 
 fn read_u16(bytes: &[u8]) -> Option<u16> {
@@ -686,7 +731,7 @@ fn same_file_identity(before: &std::fs::Metadata, opened: &std::fs::Metadata) ->
 mod tests {
     use super::*;
     use std::io::Write;
-    use zip::write::SimpleFileOptions;
+    use zip::write::{FullFileOptions, SimpleFileOptions};
 
     fn write_zip(path: &Path, entries: Vec<(&str, Vec<u8>)>) {
         let file = std::fs::File::create(path).expect("create test archive");
@@ -713,8 +758,14 @@ mod tests {
                     .add_symlink(&*written, "target", SimpleFileOptions::default())
                     .expect("add symbolic link");
             } else {
+                let mut options = FullFileOptions::default();
+                if content == UNICODE_PATH {
+                    options
+                        .add_extra_field(0x7075, UNICODE_PATH, false)
+                        .expect("add Unicode Path");
+                }
                 writer
-                    .start_file(&*written, SimpleFileOptions::default())
+                    .start_file(&*written, options)
                     .expect("start archive entry");
                 writer.write_all(&content).expect("write archive entry");
             }
@@ -735,6 +786,8 @@ mod tests {
     }
 
     const SYMLINK: &[u8] = b"symbolic link";
+    /// Version 1, the CRC-32 of `cafe.txt`, and the name that replaces it
+    const UNICODE_PATH: &[u8] = b"\x01\x40\x75\x63\x3acaf\xc3\xa9.txt";
 
     async fn analyze(path: &Path) -> JavaAnalysisResult {
         JavaAnalyzer::new()
@@ -789,6 +842,60 @@ mod tests {
             result.risk_assessment.risk_score.total_score,
             unique.risk_assessment.risk_score.total_score
         );
+    }
+
+    #[tokio::test]
+    async fn names_from_a_unicode_path_field_can_be_repeated() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let path = directory.path().join("unicode.jar");
+        let unicode = ("cafe.txt", UNICODE_PATH.to_vec());
+        // The field applies only to the name that its checksum is for
+        let other = ("cafe.bin", UNICODE_PATH.to_vec());
+        let plain = ("cafe.txt", vec![1]);
+        let renamed = ("café.txt", vec![1]);
+        let (in_header, in_field) = ("cafe.txt: 2 entries", r"caf\u{e9}.txt");
+        for (entries, evidence) in [
+            (
+                vec![unicode.clone(), unicode.clone(), other.clone()],
+                vec![format!("{in_field}: 2 entries")],
+            ),
+            (
+                vec![unicode.clone(), renamed.clone(), unicode.clone()],
+                vec![format!("{in_field}: 3 entries")],
+            ),
+            // Java ignores the field, so the name in the header counts too
+            (vec![unicode.clone(), plain.clone()], vec![in_header.into()]),
+            (
+                vec![unicode.clone(), plain, renamed],
+                vec![in_header.into(), format!("{in_field}: 2 entries")],
+            ),
+            (vec![unicode, other], vec![]),
+        ] {
+            write_zip_with_repeated_names(&path, entries);
+            let findings = analyze(&path).await.risk_assessment.detailed_findings;
+            let found: Vec<_> = findings.into_iter().flat_map(|f| f.evidence).collect();
+            assert_eq!(found, evidence);
+        }
+    }
+
+    #[tokio::test]
+    async fn headers_after_the_declared_entries_are_not_read() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let path = directory.path().join("stray.jar");
+        let entries = vec![("lib/data", vec![1]), ("lib/data", vec![2])];
+        write_zip_with_repeated_names(&path, entries);
+        let mut bytes = std::fs::read(&path).expect("read test archive");
+        let end = bytes.len() - 22;
+        let stray = b"PK\x01\x02";
+        bytes.splice(end..end, *stray);
+        // The directory includes the stray bytes, so that it still ends at the end record
+        let size = u32::from_le_bytes(bytes[end + 16..end + 20].try_into().expect("size")) + 4;
+        bytes[end + 16..end + 20].copy_from_slice(&size.to_le_bytes());
+        std::fs::write(&path, bytes).expect("write test archive");
+
+        let result = analyze(&path).await;
+        let finding = &result.risk_assessment.detailed_findings[0];
+        assert_eq!(finding.evidence, ["lib/data: 2 entries"]);
     }
 
     #[tokio::test]

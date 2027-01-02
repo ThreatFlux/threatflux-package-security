@@ -11,7 +11,8 @@ Some early versions, such as 0.1.7, have no section here. [GitHub Releases](http
 ### Fixed
 
 - Java archives in which several entries have the same name get a `Medium` finding
-  in `detailed_findings`, with each repeated name and its number of entries. The
+  in `detailed_findings`. It says how many names are repeated, and its evidence lists
+  up to `MAX_EVIDENCE_PER_PATTERN` of them with their number of entries. The
   repetition was not reported before. The archive is still accepted, its score does
   not change, and the analysis still uses the last entry with each name. See
   [Behavior and guarantees](docs/BEHAVIOR.md#java).
