@@ -67,6 +67,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
+    for finding in &assessment.detailed_findings {
+        println!(
+            "finding: {} [{}]: {}",
+            finding.title, finding.severity, finding.description
+        );
+        for evidence in &finding.evidence {
+            println!("      {evidence}");
+        }
+    }
+
     if let Some(risk) = result.typosquatting_risk() {
         println!(
             "name-similarity signal: {} (confidence {:.2})",

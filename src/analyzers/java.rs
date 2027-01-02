@@ -4,10 +4,11 @@ use anyhow::{Context, Result, bail};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 use zip::ZipArchive;
 
+use crate::core::risk::{Finding, FindingType, RiskLevel};
 use crate::core::{
     AnalysisResult, DependencyAnalysis, MaliciousPattern, PackageAnalyzer, PackageInfo,
     PackageMetadata, RiskAssessment, RiskCalculator, SupplyChainSignal, Vulnerability,
@@ -106,6 +107,15 @@ pub struct JavaSecurityAnalysis {
     pub has_native_libraries: bool,
 }
 
+/// What the entries and the manifest of an archive say.
+#[derive(Debug)]
+struct ArchiveInspection {
+    package: JavaPackage,
+    security_analysis: JavaSecurityAnalysis,
+    /// Names that more than one entry has, with the number of those entries.
+    repeated_names: BTreeMap<String, usize>,
+}
+
 /// Java package analyzer
 pub struct JavaAnalyzer;
 
@@ -128,7 +138,7 @@ impl JavaAnalyzer {
     }
 
     /// Inspect a Java archive without extracting it.
-    fn inspect_archive(path: &Path) -> Result<(JavaPackage, JavaSecurityAnalysis)> {
+    fn inspect_archive(path: &Path) -> Result<ArchiveInspection> {
         let archive_type = Self::detect_archive_type(path)
             .ok_or_else(|| anyhow::anyhow!("unsupported Java archive extension"))?;
         let metadata = std::fs::symlink_metadata(path)
@@ -203,9 +213,7 @@ impl JavaAnalyzer {
             }
 
             if name == "META-INF/MANIFEST.MF" {
-                if manifest_index.replace(i).is_some() {
-                    bail!("Java archive contains duplicate manifests");
-                }
+                manifest_index = Some(i);
                 if file.size() > crate::limits::MAX_MANIFEST_BYTES {
                     bail!("Java manifest exceeds the configured size limit");
                 }
@@ -245,6 +253,7 @@ impl JavaAnalyzer {
         } else {
             BTreeMap::new()
         };
+        let repeated_names = repeated_entry_names(&archive, &final_identity_handle)?;
         let final_metadata = final_identity_handle.metadata()?;
         if !same_file_identity(&opened_metadata, &final_metadata)
             || final_metadata.len() != opened_metadata.len()
@@ -282,8 +291,8 @@ impl JavaAnalyzer {
         };
         validate_java_metadata(&metadata)?;
 
-        Ok((
-            JavaPackage {
+        Ok(ArchiveInspection {
+            package: JavaPackage {
                 metadata,
                 archive_type,
                 main_class,
@@ -291,7 +300,8 @@ impl JavaAnalyzer {
                 has_signature_block_entry,
             },
             security_analysis,
-        ))
+            repeated_names,
+        })
     }
 }
 
@@ -303,10 +313,13 @@ impl PackageAnalyzer for JavaAnalyzer {
     async fn analyze(&self, path: &Path) -> Result<Self::Analysis> {
         crate::utils::require_tokio_runtime()?;
         let archive_path = path.to_path_buf();
-        let (package, security_analysis) =
-            tokio::task::spawn_blocking(move || Self::inspect_archive(&archive_path))
-                .await
-                .context("Java archive inspection task failed")??;
+        let ArchiveInspection {
+            package,
+            security_analysis,
+            repeated_names,
+        } = tokio::task::spawn_blocking(move || Self::inspect_archive(&archive_path))
+            .await
+            .context("Java archive inspection task failed")??;
         let dependency_analysis = DependencyAnalysis::default();
 
         // Manifest values are metadata, not executable code. Bytecode inspection
@@ -349,7 +362,9 @@ impl PackageAnalyzer for JavaAnalyzer {
                 package.metadata.name.escape_default(),
                 risk_score.risk_level
             ),
-            detailed_findings: vec![],
+            detailed_findings: repeated_names_finding(&package, &repeated_names)
+                .into_iter()
+                .collect(),
             recommendations: vec![],
             security_posture: crate::core::SecurityPosture {
                 vulnerability_matches_present: !vulnerabilities.is_empty(),
@@ -483,6 +498,82 @@ fn validate_java_metadata(metadata: &PackageMetadata) -> Result<()> {
     Ok(())
 }
 
+/// The names that more than one entry has. The ZIP reader keeps only the last of them, so this
+/// reads the headers in the central directory again.
+fn repeated_entry_names(
+    archive: &ZipArchive<std::fs::File>,
+    file: &std::fs::File,
+) -> Result<BTreeMap<String, usize>> {
+    const HEADER_SIGNATURE: &[u8] = b"PK\x01\x02";
+    if !archive.has_duplicate_names() {
+        return Ok(BTreeMap::new());
+    }
+    let mut reader = BufReader::new(file);
+    reader.seek(SeekFrom::Start(archive.central_directory_start()))?;
+    let mut counts = vec![0_usize; archive.len()];
+    loop {
+        // The end record follows the last header, and is shorter than one
+        let mut signature = [0; 4];
+        reader.read_exact(&mut signature)?;
+        if signature != HEADER_SIGNATURE {
+            break;
+        }
+        let mut header = [0; 42];
+        reader.read_exact(&mut header)?;
+        let length = |at: usize| usize::from(u16::from_le_bytes([header[at], header[at + 1]]));
+        let (extra_and_comment, mut name) = (length(26) + length(28), vec![0; length(24)]);
+        reader.read_exact(&mut name)?;
+        reader.seek_relative(i64::try_from(extra_and_comment)?)?;
+        if let Some(index) = archive.index_for_name_raw(&name) {
+            counts[index] += 1;
+        }
+    }
+    let mut repeated = BTreeMap::new();
+    for (index, count) in counts
+        .into_iter()
+        .enumerate()
+        .filter(|(_, count)| *count > 1)
+    {
+        let name = archive
+            .name_for_index(index)
+            .context("Java archive lost an entry")?
+            .context("Java archive contains an invalid entry name")?;
+        // Two names can read the same if only one of them is marked as UTF-8
+        *repeated.entry(name.into_owned()).or_default() += count;
+    }
+    Ok(repeated)
+}
+
+/// Archives from real build tools can have repeated names, so this is not an error.
+fn repeated_names_finding(
+    package: &JavaPackage,
+    repeated_names: &BTreeMap<String, usize>,
+) -> Option<Finding> {
+    if repeated_names.is_empty() {
+        return None;
+    }
+    let occur = match repeated_names.len() {
+        1 => "1 entry name occurs".to_string(),
+        count => format!("{count} entry names occur"),
+    };
+    Some(Finding {
+        finding_type: FindingType::SuspiciousActivity,
+        severity: RiskLevel::Medium,
+        title: "Repeated entry names".to_string(),
+        description: format!(
+            "{occur} more than once. Tools can use different entries with the same name, and \
+             this analysis checked only the last one of each. Build tools can cause this too, so \
+             compare the entries before you rely on the archive."
+        ),
+        evidence: repeated_names
+            .iter()
+            .take(crate::limits::MAX_EVIDENCE_PER_PATTERN)
+            .map(|(name, count)| format!("{}: {count} entries", name.escape_default()))
+            .collect(),
+        affected_components: vec![package.metadata.name.clone()],
+    })
+}
+
 fn is_unsafe_archive_entry_name(name: &str) -> bool {
     name.is_empty()
         || name.starts_with('/')
@@ -583,6 +674,129 @@ mod tests {
         writer.finish().expect("finish test archive");
     }
 
+    /// An archive with these entries, in which names can occur more than once. The ZIP writer
+    /// refuses that, so each entry is written with its number as its last three bytes, which
+    /// are then replaced.
+    fn write_zip_with_repeated_names(path: &Path, entries: Vec<(&str, Vec<u8>)>) {
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let mut names = Vec::new();
+        for (index, (name, content)) in entries.into_iter().enumerate() {
+            let written = format!("{}{index:03}", &name[..name.len() - 3]);
+            if content == SYMLINK {
+                writer
+                    .add_symlink(&*written, "target", SimpleFileOptions::default())
+                    .expect("add symbolic link");
+            } else {
+                writer
+                    .start_file(&*written, SimpleFileOptions::default())
+                    .expect("start archive entry");
+                writer.write_all(&content).expect("write archive entry");
+            }
+            names.push((written, name.to_owned()));
+        }
+        let mut bytes = writer.finish().expect("finish test archive").into_inner();
+        for (written, name) in names {
+            // In the local header and in the central directory
+            for _ in 0..2 {
+                let at = bytes
+                    .windows(written.len())
+                    .position(|window| window == written.as_bytes())
+                    .expect("entry name in archive");
+                bytes[at..at + name.len()].copy_from_slice(name.as_bytes());
+            }
+        }
+        std::fs::write(path, bytes).expect("write test archive");
+    }
+
+    const SYMLINK: &[u8] = b"symbolic link";
+
+    async fn analyze(path: &Path) -> JavaAnalysisResult {
+        JavaAnalyzer::new()
+            .expect("construct analyzer")
+            .analyze(path)
+            .await
+            .expect("analyze archive")
+    }
+
+    #[tokio::test]
+    async fn repeated_entry_names_are_a_finding_and_not_an_error() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let path = directory.path().join("repeated.jar");
+        write_zip_with_repeated_names(
+            &path,
+            vec![
+                ("lib/data", SYMLINK.to_vec()),
+                (
+                    "META-INF/MANIFEST.MF",
+                    b"Manifest-Version: 1.0\nImplementation-Version: 1.0\n".to_vec(),
+                ),
+                ("once.txt", vec![1]),
+                (
+                    "META-INF/MANIFEST.MF",
+                    b"Manifest-Version: 1.0\nImplementation-Version: 2.0\n".to_vec(),
+                ),
+                ("lib/data", vec![1]),
+                ("lib/data", vec![2]),
+            ],
+        );
+
+        let result = analyze(&path).await;
+        assert_eq!(result.package.metadata.version, "2.0");
+        let [finding] = &result.risk_assessment.detailed_findings[..] else {
+            panic!("expected one finding: {:?}", result.risk_assessment);
+        };
+        assert_eq!(finding.finding_type, FindingType::SuspiciousActivity);
+        assert_eq!(finding.severity, RiskLevel::Medium);
+        assert!(finding.description.starts_with("2 entry names"));
+        assert_eq!(
+            finding.evidence,
+            ["META-INF/MANIFEST.MF: 2 entries", "lib/data: 3 entries"]
+        );
+        assert_eq!(finding.affected_components, ["repeated"]);
+
+        // The score is that of the same archive without the repeated names
+        let path = directory.path().join("unique.jar");
+        write_zip(&path, vec![("once.txt", vec![1])]);
+        let unique = analyze(&path).await;
+        assert!(unique.risk_assessment.detailed_findings.is_empty());
+        assert_eq!(
+            result.risk_assessment.risk_score.total_score,
+            unique.risk_assessment.risk_score.total_score
+        );
+    }
+
+    #[tokio::test]
+    async fn names_that_only_look_alike_are_not_repeated() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let path = directory.path().join("alike.jar");
+        let names = ["LICENSE", "license", "META-INF/LICENSE", "a/LICENSE"];
+        write_zip(&path, names.map(|name| (name, vec![1])).to_vec());
+        let result = analyze(&path).await;
+        assert!(result.risk_assessment.detailed_findings.is_empty());
+    }
+
+    #[tokio::test]
+    async fn repeated_names_are_listed_up_to_the_evidence_limit() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let path = directory.path().join("many.jar");
+        let names: Vec<_> = (0..100).map(|index| format!("{index:03}\u{1}/x")).collect();
+        write_zip_with_repeated_names(
+            &path,
+            names
+                .iter()
+                .flat_map(|name| [(name.as_str(), vec![1]), (name.as_str(), vec![2])])
+                .collect(),
+        );
+        let result = analyze(&path).await;
+        let finding = &result.risk_assessment.detailed_findings[0];
+        assert!(finding.description.starts_with("100 entry names"));
+        assert_eq!(
+            finding.evidence.len(),
+            crate::limits::MAX_EVIDENCE_PER_PATTERN
+        );
+        assert_eq!(finding.evidence[0], r"000\u{1}/x: 2 entries");
+    }
+
     #[test]
     fn valid_archive_parses_case_insensitive_manifest_and_continuation() {
         let directory = tempfile::tempdir().expect("temporary directory");
@@ -599,7 +813,8 @@ mod tests {
             ],
         );
 
-        let (package, security) = JavaAnalyzer::inspect_archive(&path).expect("inspect archive");
+        let inspection = JavaAnalyzer::inspect_archive(&path).expect("inspect archive");
+        let package = inspection.package;
         assert_eq!(package.metadata.version, "1.2.3");
         assert_eq!(package.main_class.as_deref(), Some("example.Main"));
         assert_eq!(
@@ -610,7 +825,7 @@ mod tests {
             Some("accepted")
         );
         assert!(package.has_signature_block_entry);
-        assert!(security.has_native_libraries);
+        assert!(inspection.security_analysis.has_native_libraries);
         assert!(!package.manifest_attributes.contains_key("ignored"));
     }
 
@@ -646,8 +861,8 @@ mod tests {
         let directory = tempfile::tempdir().expect("temporary directory");
         let path = directory.path().join("nested.jar");
         write_zip(&path, vec![("META-INF/docs/example.RSA", vec![1])]);
-        let (package, _) = JavaAnalyzer::inspect_archive(&path).expect("inspect archive");
-        assert!(!package.has_signature_block_entry);
+        let inspection = JavaAnalyzer::inspect_archive(&path).expect("inspect archive");
+        assert!(!inspection.package.has_signature_block_entry);
     }
 
     #[test]

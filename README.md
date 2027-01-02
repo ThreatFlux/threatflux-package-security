@@ -33,7 +33,7 @@ The output is evidence for a security review—not a malware verdict, vulnerabil
 | --------- | ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
 | npm       | An unpacked directory containing `package.json`                               | Metadata, declared dependencies, lifecycle-script signals, subject/dependency advisory matches, and name similarity        |
 | Python    | An unpacked directory containing `pyproject.toml`, `setup.cfg`, or `setup.py` | Static metadata, supported requirements, `setup.py` text signals, subject/dependency advisory matches, and name similarity |
-| Java      | `.jar`, `.war`, `.ear`, `.apk`, or `.aar` ZIP-compatible archives             | Manifest metadata, signature-entry presence, and native-library presence                                                   |
+| Java      | `.jar`, `.war`, `.ear`, `.apk`, or `.aar` ZIP-compatible archives             | Manifest metadata, signature-entry presence, native-library presence, and repeated entry names                             |
 
 Important limitations:
 

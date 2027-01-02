@@ -2,7 +2,32 @@
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html) within the normal pre-1.0 compatibility rules.
 
+Some early versions, such as 0.1.7, have no section here. [GitHub Releases](https://github.com/ThreatFlux/threatflux-package-security/releases) lists every published version.
+
 ## [Unreleased]
+
+## [0.3.4] - 2027-01-02
+
+### Fixed
+
+- Java archives in which several entries have the same name get a `Medium` finding
+  in `detailed_findings`, with each repeated name and its number of entries. The
+  repetition was not reported before. The archive is still accepted, its score does
+  not change, and the analysis still uses the last entry with each name. See
+  [Behavior and guarantees](docs/BEHAVIOR.md#java).
+
+### Changed
+
+- The `basic_usage` example prints the detailed findings.
+- Updated `serde_json` to 1.0.158 and other locked dependencies.
+
+## [0.3.3] - 2026-12-28
+
+### Changed
+
+- Updated `tokio` to 1.55.1, `async-trait` to 0.1.95 and other locked dependencies.
+- The pinned development and CI toolchain is Rust 1.101.0. The minimum supported
+  Rust version stays 1.95.0.
 
 ## [0.3.2] - 2026-12-26
 
@@ -166,7 +191,9 @@ this release.
 - Initial npm, Python, and Java analysis APIs.
 - Bundled vulnerability records, pattern matching, risk scoring, and typosquatting heuristics.
 
-[Unreleased]: https://github.com/ThreatFlux/threatflux-package-security/compare/v0.3.2...HEAD
+[Unreleased]: https://github.com/ThreatFlux/threatflux-package-security/compare/v0.3.4...HEAD
+[0.3.4]: https://github.com/ThreatFlux/threatflux-package-security/releases/tag/v0.3.4
+[0.3.3]: https://github.com/ThreatFlux/threatflux-package-security/releases/tag/v0.3.3
 [0.3.2]: https://github.com/ThreatFlux/threatflux-package-security/releases/tag/v0.3.2
 [0.3.0]: https://github.com/ThreatFlux/threatflux-package-security/releases/tag/v0.3.0
 [0.2.6]: https://github.com/ThreatFlux/threatflux-package-security/releases/tag/v0.2.6
