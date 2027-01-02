@@ -24,7 +24,7 @@ These changes land on `main` through ordinary reviewed pull requests, before
 automation opens the release proposal.
 
 1. Check that the version automation will propose fits SemVer and the crate’s pre-1.0 compatibility policy. Do not bump `Cargo.toml` or `Cargo.lock` by hand outside a release proposal.
-2. Add the release’s section to `CHANGELOG.md`; automation does not edit that file.
+2. Keep the release’s entries under `Unreleased` in `CHANGELOG.md`; the release proposal moves them into a dated section for the version.
 3. Ensure every changelog link targets an existing tag or release.
 4. Update migration and behavior documentation for compatibility or semantic changes.
 
